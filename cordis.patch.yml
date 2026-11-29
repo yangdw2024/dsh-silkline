@@ -1,0 +1,22 @@
+# DSH Silkline (丝鸢) — Official Bundle Layer
+# Applied automatically when installed via: dsh plugin --profile web add dsh-silkline
+- insert:
+    - id: dsh-silkline
+      name: dsh-silkline
+      config:
+        host: 127.0.0.1
+        port: 3091
+        transport: lan
+        approvalMode: concurrent
+        approvalTimeoutSec: 180
+        defaultDeviceLevel: 1
+        pairingTtlSec: 60
+    - id: dsh-silkline-im
+      name: dsh-silkline/im
+      disabled: false
+      config:
+        notifyOnApproval: true
+        notifyOnQuestion: true
+        notifyOnTurnComplete: true
+        notifyOnTurnError: true
+        highRiskOnlyForBark: false

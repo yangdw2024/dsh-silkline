@@ -1,0 +1,98 @@
+{
+  "name": "dsh-silkline",
+  "version": "0.3.0",
+  "description": "DSH Silkline (丝鸢) — Zero-install mobile PWA, concurrent desktop/mobile approval & user-question race, E2EE v2 & IM cards for DeepSeek Harness",
+  "author": "yangdw2024",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yangdw2024/dsh-silkline.git"
+  },
+  "homepage": "https://github.com/yangdw2024/dsh-silkline#readme",
+  "bugs": {
+    "url": "https://github.com/yangdw2024/dsh-silkline/issues"
+  },
+  "icon": "./icon.svg",
+  "type": "module",
+  "main": "./packages/core/dist/index.js",
+  "types": "./packages/core/dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./packages/core/dist/index.d.ts",
+      "default": "./packages/core/dist/index.js"
+    },
+    "./client": "./packages/core/dist/client.js",
+    "./im": {
+      "types": "./packages/channel-im/dist/index.d.ts",
+      "default": "./packages/channel-im/dist/index.js"
+    },
+    "./im/locale/*.json": "./locale/*.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "cordis.patch.yml",
+    "docs/DETAIL.md",
+    "icon.svg",
+    "locale/*.json",
+    "packages/core/dist",
+    "packages/core/src",
+    "packages/channel-im/dist",
+    "packages/channel-im/src",
+    "packages/mobile-web/dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24.9.0",
+    "dsh": ">=0.2.0-0 <0.3.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-renderer"
+      ]
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.1 || ^4.1.0",
+    "@deepseek-ai/dsh-agent": ">=0.2.0-0 <0.3.0",
+    "@deepseek-ai/dsh-session-projection": ">=0.2.0-0 <0.3.0",
+    "@deepseek-ai/dsh-user-approval": ">=0.2.0-0 <0.3.0",
+    "@deepseek-ai/dsh-user-questions": ">=0.2.0-0 <0.3.0"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-agent": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-session-projection": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-user-approval": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-user-questions": {
+      "optional": true
+    }
+  },
+  "scripts": {
+    "test": "node --test tests/silkline.test.mjs",
+    "verify": "node scripts/verify-bundle.mjs"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "cordis",
+    "remote-approval",
+    "mobile-pwa",
+    "agent-steering",
+    "e2ee"
+  ]
+}

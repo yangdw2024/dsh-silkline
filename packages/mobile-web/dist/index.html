@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-accent="cyan">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#090e1a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <title>丝鸢 · DSH Silkline</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <button id="drawerBtn" class="icon-btn mobile-only" aria-label="切换会话与任务">☰</button>
+      <div class="brand-wrap">
+        <div class="brand-title-row">
+          <span class="brand-title" id="activeSessionTitle">丝鸢 · DSH Silkline</span>
+          <span class="agent-pill hidden" id="agentStatusBadge">空闲</span>
+        </div>
+        <div class="brand-sub-row">
+          <span class="status-pill" id="connectionBadge">未配对</span>
+          <button id="modelBtn" class="meta-chip hidden" title="切换模型或权限预设">模型</button>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="soundBtn" class="icon-btn" title="切换审批提示音" aria-label="提示音">🔔</button>
+        <button id="diffBtn" class="icon-btn hidden" title="查看工作区代码变更 (Diff)" aria-label="代码变更">±</button>
+        <button id="themeBtn" class="icon-btn" title="切换主题与强调色" aria-label="外观主题">◐</button>
+        <button id="modeToggleBtn" class="mode-chip" title="切换并发/伴随/离席接管模式">⚡ 双端并发</button>
+      </div>
+    </header>
+    <div id="toastBanner" class="toast-banner hidden" role="status" aria-live="polite"></div>
+
+    <div class="workspace-shell">
+      <!-- Backdrop for mobile drawer -->
+      <div id="drawerBackdrop" class="drawer-backdrop hidden"></div>
+
+      <!-- Session & Todo Sidebar / Drawer -->
+      <aside id="sessionDrawer" class="drawer" aria-label="工作区与会话列表">
+        <div class="drawer-header">
+          <div class="drawer-title-group">
+            <strong>工作区与会话</strong>
+            <span id="sessionCountBadge" class="count-pill">0</span>
+          </div>
+          <div class="drawer-header-actions">
+            <button id="newSessionBtn" class="btn primary small hidden">+ 新建</button>
+            <button id="closeDrawerBtn" class="icon-btn mobile-only" aria-label="关闭侧栏">✕</button>
+          </div>
+        </div>
+
+        <div class="drawer-search">
+          <input id="sessionSearchInput" type="text" placeholder="搜索会话标题、工作区或内容..." autocomplete="off" />
+        </div>
+
+        <div id="sessionList" class="session-list"></div>
+
+        <div id="todoSection" class="todo-section hidden">
+          <div class="todo-header">
+            <span>📋 当前任务清单</span>
+            <span id="todoProgressText" class="muted">0/0</span>
+          </div>
+          <div id="todoList" class="todo-list"></div>
+        </div>
+
+        <div class="drawer-footer">
+          <div class="device-meta">
+            <span id="deviceBadge" class="muted">未配对</span>
+          </div>
+          <button id="logoutBtn" class="btn ghost small">清除凭据</button>
+        </div>
+      </aside>
+
+      <!-- Main Stage -->
+      <div class="main-stage">
+        <!-- Pairing Gate -->
+        <section id="pairingView" class="card-panel hidden">
+          <div class="hero-mark">🪁</div>
+          <h1>连接你的 DeepSeek Harness</h1>
+          <p class="muted">扫描桌面端二维码，或发起一次性配对并在「设置 → 丝鸢 Silkline」或终端确认。</p>
+          <div class="field-group">
+            <label for="deviceNameInput">设备名称</label>
+            <input id="deviceNameInput" type="text" value="iPhone Safari" maxlength="40" />
+          </div>
+          <label class="checkbox-row">
+            <input id="ephemeralToggle" type="checkbox" />
+            <span>公共设备模式（仅当前标签页有效，关闭后自动销毁凭据）</span>
+          </label>
+          <button id="requestPairBtn" class="btn primary full">发起一次性配对请求</button>
+          <div class="pair-paste-row">
+            <input id="pairUrlInput" type="text" placeholder="或粘贴桌面端生成的配对链接 (#pair=...)" autocomplete="off" />
+            <button id="pairByUrlBtn" class="btn ghost small" type="button">解析</button>
+          </div>
+          <div id="pairConfirmBox" class="pair-status hidden">
+            <div id="pairConfirmText" style="margin-bottom:8px"></div>
+            <div class="approval-actions">
+              <button id="pairConfirmCancelBtn" class="btn ghost" type="button">取消</button>
+              <button id="pairConfirmOkBtn" class="btn primary" type="button">确认连接此主机</button>
+            </div>
+          </div>
+          <div id="pairingStatusBox" class="pair-status hidden"></div>
+        </section>
+
+        <!-- Timeline Stream -->
+        <div class="timeline-wrap">
+          <main id="timelineView" class="timeline"></main>
+          <button id="scrollBottomBtn" class="scroll-bottom-btn hidden" type="button">↓ 回到最新</button>
+        </div>
+
+        <!-- Floating L3 Approval Card -->
+        <section id="approvalSheet" class="floating-sheet approval-sheet hidden" role="dialog" aria-label="高危操作审批">
+          <div class="sheet-head">
+            <div class="sheet-head-left">
+              <span class="danger-tag" id="approvalFactBadge">L3 远程审批</span>
+              <span id="approvalQueueNav" class="queue-nav hidden">
+                <button id="approvalPrevBtn" class="queue-btn" type="button" aria-label="上一条">‹</button>
+                <span id="approvalQueueText" class="queue-text">1/1</span>
+                <button id="approvalNextBtn" class="queue-btn" type="button" aria-label="下一条">›</button>
+              </span>
+            </div>
+            <span id="approvalTimer" class="timer-text">180s</span>
+          </div>
+          <div class="approval-tool" id="approvalToolName">bash</div>
+          <pre class="approval-code" id="approvalArgsBox"></pre>
+          <p class="approval-reason" id="approvalReason"></p>
+          <input id="approvalNoteInput" class="steer-note-input" type="text" placeholder="附言修正（拒绝时自动注入下一步提示词，选填）" />
+          <div class="approval-actions">
+            <button id="rejectBtn" class="btn danger" type="button">拒绝 / 附言驳回</button>
+            <button id="allowOnceBtn" class="btn allow" type="button">批准一次</button>
+          </div>
+        </section>
+
+        <!-- Floating L3 Question / Plan-Review Card -->
+        <section id="questionSheet" class="floating-sheet question-sheet hidden" role="dialog" aria-label="交互提问与计划评审">
+          <div class="sheet-head">
+            <div class="sheet-head-left">
+              <span class="question-tag" id="questionBadge">Agent 提问</span>
+              <span id="questionQueueNav" class="queue-nav hidden">
+                <button id="questionPrevBtn" class="queue-btn" type="button" aria-label="上一题">‹</button>
+                <span id="questionQueueText" class="queue-text">1/1</span>
+                <button id="questionNextBtn" class="queue-btn" type="button" aria-label="下一题">›</button>
+              </span>
+            </div>
+            <span class="muted" id="questionCountLabel"></span>
+          </div>
+          <div id="questionBody" class="question-body"></div>
+          <div class="question-actions">
+            <button id="submitQuestionBtn" class="btn primary full" type="button">提交回答</button>
+          </div>
+        </section>
+
+        <!-- Bottom L2 Composer -->
+        <footer id="composerBar" class="composer hidden">
+          <div id="queueStrip" class="queue-strip hidden"></div>
+          <div class="composer-strip">
+            <div class="send-mode-tabs">
+              <button id="tabFollowup" class="tab-chip active" type="button" data-mode="followup">📥 排队</button>
+              <button id="tabSteer" class="tab-chip" type="button" data-mode="steer">⚡ 插话</button>
+            </div>
+            <div class="quick-capsules">
+              <button class="quick-pill" type="button" data-quick="继续">继续</button>
+              <button class="quick-pill" type="button" data-quick="先运行测试验证">跑测试</button>
+              <button class="quick-pill" type="button" data-quick="总结当前改动和下一步">总结改动</button>
+              <button id="todoQuickPill" class="quick-pill hidden" type="button">📋 待办 0/0</button>
+            </div>
+            <button id="cancelTurnBtn" class="btn ghost danger-text small" type="button">中止</button>
+          </div>
+          <div class="composer-row">
+            <textarea id="promptInput" rows="1" placeholder="输入远程指令或插话修正...（Enter 发送，Shift+Enter 换行）" autocomplete="off"></textarea>
+            <button id="sendPromptBtn" class="btn primary send-btn" type="button">发送</button>
+          </div>
+        </footer>
+      </div>
+    </div>
+
+    <!-- Diff Review Modal -->
+    <div id="diffModal" class="modal-overlay hidden" role="dialog" aria-label="工作区变更审阅">
+      <div class="modal-card">
+        <div class="modal-head">
+          <strong>工作区变更审阅 (Read-Only Diff)</strong>
+          <button id="closeDiffBtn" class="icon-btn" type="button">✕</button>
+        </div>
+        <div id="diffWorkspaceMeta" class="muted modal-sub"></div>
+        <div id="diffBody" class="modal-body"></div>
+      </div>
+    </div>
+
+    <!-- Model & Permission Modal -->
+    <div id="modelModal" class="modal-overlay hidden" role="dialog" aria-label="模型与权限设置">
+      <div class="modal-card compact">
+        <div class="modal-head">
+          <strong>模型与权限控制</strong>
+          <button id="closeModelBtn" class="icon-btn" type="button">✕</button>
+        </div>
+        <div class="modal-body stack">
+          <div class="field-group compact">
+            <label for="modelSelect">切换当前会话模型 (L2+)</label>
+            <select id="modelSelect"></select>
+            <button id="applyModelBtn" class="btn primary full" type="button">应用模型</button>
+          </div>
+          <div class="field-group compact" id="permissionGroup">
+            <label for="permissionSelect">会话权限预设 (L3)</label>
+            <select id="permissionSelect"></select>
+            <button id="applyPermBtn" class="btn danger full" type="button">切换权限预设</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- New Session Modal -->
+    <div id="newSessionModal" class="modal-overlay hidden" role="dialog" aria-label="新建远程会话">
+      <div class="modal-card compact">
+        <div class="modal-head">
+          <strong>新建会话 (L2+)</strong>
+          <button id="closeNewSessionBtn" class="icon-btn" type="button">✕</button>
+        </div>
+        <div class="modal-body stack">
+          <div class="field-group compact">
+            <label for="newSessionTitle">会话标题（选填）</label>
+            <input id="newSessionTitle" type="text" placeholder="例如：排查接口超时问题" maxlength="80" />
+          </div>
+          <div class="field-group compact">
+            <label for="newSessionWorkspace">工作区目录（选填，默认沿用当前工作区）</label>
+            <input id="newSessionWorkspace" type="text" placeholder="/workspace/app" />
+          </div>
+          <button id="createSessionSubmitBtn" class="btn primary full" type="button">创建并进入</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

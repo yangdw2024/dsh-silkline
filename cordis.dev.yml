@@ -1,0 +1,23 @@
+# Local zero-intrusion hot-debug overlay
+# Usage (from DSH checkout or CLI):
+#   dsh --profile web --patch /abs/path/to/dsh-silkline/cordis.dev.yml
+- insert:
+    - id: dsh-silkline
+      name: ./packages/core/dist/index.js
+      config:
+        host: 0.0.0.0
+        port: 3091
+        transport: lan
+        approvalMode: concurrent
+        approvalTimeoutSec: 180
+        defaultDeviceLevel: 3
+        pairingTtlSec: 120
+    - id: dsh-silkline-im
+      name: ./packages/channel-im/dist/index.js
+      disabled: false
+      config:
+        notifyOnApproval: true
+        notifyOnQuestion: true
+        notifyOnTurnComplete: true
+        notifyOnTurnError: true
+        highRiskOnlyForBark: false
