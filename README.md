@@ -48,6 +48,11 @@ curl -X POST http://127.0.0.1:3091/api/v1/host/pairings/confirm \
   -d '{"otp":"123456","level":3}'
 ```
 
+## 安全模型与文档
+
+- [安全模型与已知威胁边界 (`docs/SECURITY_MODEL.md`)](docs/SECURITY_MODEL.md)
+- [架构说明 (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md)
+
 ## 运行测试与校验
 
 ```bash

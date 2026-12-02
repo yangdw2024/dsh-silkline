@@ -7,7 +7,15 @@ import test from 'node:test'
 
 import { apply as applyIm } from '../packages/channel-im/dist/index.js'
 import { apply as applySilkline } from '../packages/core/dist/index.js'
-import { buildHttpAad, buildSseAad, deriveSilklineKeys, openEnvelope, sealEnvelope } from '../packages/core/dist/security/e2ee.js'
+import {
+  buildHttpAad,
+  buildSseAad,
+  createE2eeSessionManager,
+  deriveSilklineKeys,
+  generateDeviceKey,
+  openEnvelope,
+  sealEnvelope,
+} from '../packages/core/dist/security/e2ee.js'
 import { renderQrSvg } from '../packages/core/dist/security/qr.js'
 
 /**
@@ -1270,4 +1278,42 @@ test('E2E 8: Real DSH 0.2.2-rc.3 Contracts (modelCatalog, selectModel, permissio
     await kernel.ctx.disposeAll()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
+})
+
+test('Unit 9: E2EE v2 Rejects Tampered Ciphertext, Wrong Key, Wrong AAD, Replay Nonce, and Timestamp Skew', () => {
+  const deviceKey = generateDeviceKey()
+  const otherKey = generateDeviceKey()
+  const keys = deriveSilklineKeys(deviceKey)
+  const wrongKeys = deriveSilklineKeys(otherKey)
+  const ts = Date.now()
+  const aad = buildHttpAad('up', 'POST', '/api/v1/mode', ts)
+
+  const env = sealEnvelope(keys.up, { mode: 'takeover' }, aad, ts)
+  assert.deepEqual(openEnvelope(keys.up, env, aad), { mode: 'takeover' })
+
+  // 1. Wrong key fails GCM authentication
+  assert.throws(() => openEnvelope(wrongKeys.up, env, aad))
+  // 2. Wrong direction key (down vs up) fails
+  assert.throws(() => openEnvelope(keys.down, env, aad))
+  // 3. Wrong AAD (path tampering) fails
+  assert.throws(() => openEnvelope(keys.up, env, buildHttpAad('up', 'POST', '/api/v1/other', ts)))
+  // 4. Tampered ciphertext byte fails
+  const rawCt = Buffer.from(env.c, 'base64url')
+  rawCt[0] ^= 0xff
+  assert.throws(() => openEnvelope(keys.up, { ...env, c: rawCt.toString('base64url') }, aad))
+
+  // 5. Stateful manager rejects exact replay and out-of-window timestamp skew
+  const mgr = createE2eeSessionManager()
+  const device = { id: 'dev_unit', deviceKey }
+  const first = mgr.openHttpRequest({ device, method: 'POST', pathname: '/api/v1/mode', envelope: env })
+  assert.equal(first.ok, true)
+  const replay = mgr.openHttpRequest({ device, method: 'POST', pathname: '/api/v1/mode', envelope: env })
+  assert.equal(replay.ok, false)
+  assert.equal(replay.error, 'e2ee_replay_detected')
+
+  const staleTs = ts - 10 * 60 * 1000
+  const staleEnv = sealEnvelope(keys.up, { mode: 'companion' }, buildHttpAad('up', 'POST', '/api/v1/mode', staleTs), staleTs)
+  const staleRes = mgr.openHttpRequest({ device, method: 'POST', pathname: '/api/v1/mode', envelope: staleEnv })
+  assert.equal(staleRes.ok, false)
+  assert.equal(staleRes.error, 'e2ee_timestamp_skew')
 })
