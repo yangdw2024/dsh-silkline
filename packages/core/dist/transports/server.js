@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
@@ -47,6 +48,7 @@ export async function startTransport({
   let actualPort = requestedPort
   let tunnelSupervisor = null
   const webServerDisposers = []
+  const mountedWebServers = new WeakSet()
 
   function formatSseFrame(client, eventType, payload) {
     const seqPart = !client.e2ee && typeof payload?.seq === 'number' ? `id: ${payload.seq}\n` : ''
@@ -125,7 +127,7 @@ export async function startTransport({
     return {
       ok: true,
       service: 'dsh-silkline',
-      version: '0.3.0',
+      version: '0.3.1',
       port: actualPort,
       host,
       publicUrl: publicEndpoint,
@@ -152,6 +154,9 @@ export async function startTransport({
         deviceName: body?.deviceName || 'Mobile PWA',
         level: body?.level ?? config.defaultDeviceLevel ?? 3,
       })
+      if (ticket?.ok === false) {
+        return sendJson(res, ticket.status || 429, { error: ticket.error })
+      }
       const base = publicEndpoint || `http://${resolveLanIp()}:${actualPort}`
       const pairUrl = `${base}/${ticket.qrFragment}`
       let qrSvg = ''
@@ -325,7 +330,7 @@ export async function startTransport({
         return sendJson(res, 200, {
           ok: true,
           service: 'dsh-silkline',
-          version: '0.3.0',
+          version: '0.3.1',
           transport: config.transport ?? 'lan',
           tunnel: tunnelSupervisor?.status() ?? null,
           approvalMode: coordinator.getMode(),
@@ -333,23 +338,17 @@ export async function startTransport({
         })
       }
 
-      // 2. Host-Local Loopback Admin Endpoints (QR generation, OTP/click confirm, revoke, IM config)
-      if (pathname.startsWith('/api/v1/host/')) {
-        if (!isLoopbackAddress(clientIp)) {
-          return sendJson(res, 403, { error: 'host_loopback_only' })
-        }
-        if (!isTrustedLocalOrigin(req)) {
-          return sendJson(res, 403, { error: 'host_origin_forbidden' })
-        }
-        const subpath = pathname.slice('/api/v1/host'.length)
-        return await handleHostControlRequest(req, res, subpath)
+      // 2. Host-Local Admin Endpoints are served exclusively via DSH WebServer (/api/silkline/host)
+      if (pathname === '/api/v1/host' || pathname.startsWith('/api/v1/host/')) {
+        return sendJson(res, 404, { error: 'host_control_requires_dsh_webserver' })
       }
 
-      // 3. IM Webhook Inbound Callbacks (verified via channel secret / token)
+      // 3. IM Webhook Inbound Callbacks (fail-closed verification)
       const tgWebhookMatch = pathname.match(/^\/api\/v1\/im\/telegram\/webhook\/([^/]+)$/)
       if (req.method === 'POST' && tgWebhookMatch) {
-        const expectedSecret = imConfigStore?.get()?.telegram?.webhookSecret
-        if (!expectedSecret || decodeURIComponent(tgWebhookMatch[1]) !== expectedSecret) {
+        const tgCfg = imConfigStore?.get()?.telegram
+        const expectedSecret = tgCfg?.webhookSecret
+        if (!tgCfg?.enabled || !expectedSecret || !timingSafeStringEqual(decodeURIComponent(tgWebhookMatch[1]), expectedSecret)) {
           return sendJson(res, 403, { error: 'invalid_telegram_webhook_secret' })
         }
         const body = await readJsonBody(req)
@@ -358,16 +357,50 @@ export async function startTransport({
       }
 
       if (req.method === 'POST' && pathname === '/api/v1/im/feishu/callback') {
-        const body = await readJsonBody(req)
-        const expectedToken = imConfigStore?.get()?.feishu?.verificationToken
-        const incomingToken = body?.token ?? body?.header?.token
-        if (expectedToken && incomingToken !== expectedToken) {
-          return sendJson(res, 403, { error: 'invalid_feishu_verification_token' })
+        const fsCfg = imConfigStore?.get()?.feishu
+        if (!fsCfg || fsCfg.enabled !== true) {
+          return sendJson(res, 403, { error: 'feishu_disabled' })
         }
+        const expectedToken = String(fsCfg.verificationToken || '')
+        const encryptKey = String(fsCfg.encryptKey || '')
+        if (!expectedToken && !encryptKey) {
+          return sendJson(res, 403, { error: 'feishu_credentials_not_configured' })
+        }
+
+        const rawBody = await readRawBody(req)
+        let body = {}
+        try {
+          body = rawBody ? JSON.parse(rawBody) : {}
+        } catch {
+          return sendJson(res, 400, { error: 'invalid_json' })
+        }
+
+        if (expectedToken) {
+          const incomingToken = String(body?.token ?? body?.header?.token ?? '')
+          if (!timingSafeStringEqual(incomingToken, expectedToken)) {
+            return sendJson(res, 403, { error: 'invalid_feishu_verification_token' })
+          }
+        }
+        if (encryptKey) {
+          const ts = String(req.headers['x-lark-request-timestamp'] || '')
+          const nonce = String(req.headers['x-lark-request-nonce'] || '')
+          const sig = String(req.headers['x-lark-signature'] || '')
+          const expectedSig = crypto
+            .createHash('sha256')
+            .update(`${ts}${nonce}${encryptKey}${rawBody}`, 'utf8')
+            .digest('hex')
+          if (!sig || !timingSafeStringEqual(sig.toLowerCase(), expectedSig.toLowerCase())) {
+            return sendJson(res, 403, { error: 'invalid_feishu_signature' })
+          }
+        }
+
         if (body?.type === 'url_verification' && typeof body?.challenge === 'string') {
           return sendJson(res, 200, { challenge: body.challenge })
         }
         const out = (await onImCallback?.('feishu', body)) ?? { handled: false }
+        if (out?.error === 'feishu_disabled') {
+          return sendJson(res, 403, { error: 'feishu_disabled' })
+        }
         return sendJson(res, 200, out.cardResponse ?? { ok: true, ...out })
       }
 
@@ -377,7 +410,11 @@ export async function startTransport({
         const ticket = auth.createPairingTicket({
           deviceName: body?.deviceName || 'Mobile Browser',
           level: body?.level ?? config.defaultDeviceLevel ?? 1,
+          ip: clientIp,
         })
+        if (ticket?.ok === false) {
+          return sendJson(res, ticket.status || 429, { error: ticket.error })
+        }
         if (config.autoConfirmPairing === true) {
           auth.confirmPairing({ pairingId: ticket.pairingId, level: ticket.level })
         } else {
@@ -448,31 +485,32 @@ export async function startTransport({
             e2eeKeys = opened.keys
           } else {
             // GET/HEAD with X-Silkline-Proto: 2 seals response when deviceKey is available
-            if (device.deviceKey) {
-              const envelopeHeader = req.headers['x-silkline-envelope'] || req.headers['x-kite-envelope']
-              if (typeof envelopeHeader === 'string' && envelopeHeader) {
-                let parsedHeaderEnv = null
-                try {
-                  parsedHeaderEnv = JSON.parse(envelopeHeader)
-                } catch {
-                  return sendJson(res, 400, { error: 'e2ee_bad_envelope' })
-                }
-                const opened = e2ee.openHttpRequest({
-                  device,
-                  method: req.method,
-                  pathname,
-                  envelope: parsedHeaderEnv,
-                })
-                if (!opened.ok) {
-                  return sendJson(res, opened.status, { error: opened.error })
-                }
-                e2eeKeys = opened.keys
-              } else {
-                try {
-                  e2eeKeys = deriveSilklineKeys(device.deviceKey)
-                } catch {
-                  e2eeKeys = null
-                }
+            if (!device.deviceKey) {
+              return sendJson(res, 400, { error: 'e2ee_device_key_missing' })
+            }
+            const envelopeHeader = req.headers['x-silkline-envelope'] || req.headers['x-kite-envelope']
+            if (typeof envelopeHeader === 'string' && envelopeHeader) {
+              let parsedHeaderEnv = null
+              try {
+                parsedHeaderEnv = JSON.parse(envelopeHeader)
+              } catch {
+                return sendJson(res, 400, { error: 'e2ee_bad_envelope' })
+              }
+              const opened = e2ee.openHttpRequest({
+                device,
+                method: req.method,
+                pathname,
+                envelope: parsedHeaderEnv,
+              })
+              if (!opened.ok) {
+                return sendJson(res, opened.status, { error: opened.error })
+              }
+              e2eeKeys = opened.keys
+            } else {
+              try {
+                e2eeKeys = deriveSilklineKeys(device.deviceKey)
+              } catch {
+                return sendJson(res, 400, { error: 'e2ee_key_invalid' })
               }
             }
           }
@@ -569,7 +607,11 @@ export async function startTransport({
           const sinceSeq = Number(
             parsedUrl.searchParams.get('sinceSeq') ?? lastEventHeader ?? 0
           )
-          const useE2ee = parsedUrl.searchParams.get('e2ee') === '1' && Boolean(device.deviceKey)
+          const wantE2ee = parsedUrl.searchParams.get('e2ee') === '1'
+          if (wantE2ee && !device.deviceKey) {
+            return sendJson(res, 400, { error: 'e2ee_device_key_missing' })
+          }
+          const useE2ee = wantE2ee && Boolean(device.deviceKey)
 
           res.writeHead(200, {
             'Content-Type': 'text/event-stream; charset=utf-8',
@@ -772,13 +814,14 @@ export async function startTransport({
   const tunnelStatus = await tunnelSupervisor.start()
   if (tunnelStatus?.url) publicEndpoint = tunnelStatus.url
 
-  // Register Host Control Plane prefix on DSH's own webServer when running inside DSH Web/Desktop
-  const webServer = adapter.getService?.('webServer')
-  if (webServer && typeof webServer.register === 'function') {
+  function mountWebServer(webServer) {
+    if (!webServer || typeof webServer.register !== 'function') return () => {}
+    if (mountedWebServers.has(webServer)) return () => {}
+    mountedWebServers.add(webServer)
     try {
       const disposeRoute = webServer.register({
         kind: 'prefix',
-        path: '/api/silkline/host/',
+        path: '/api/silkline/host',
         handler: async (req, res) => {
           if (isForwardedRelayRequest(req) || !isTrustedLocalOrigin(req)) {
             return sendJson(res, 403, { error: 'host_local_only' })
@@ -792,11 +835,18 @@ export async function startTransport({
           }
         },
       })
-      if (typeof disposeRoute === 'function') webServerDisposers.push(disposeRoute)
+      if (typeof disposeRoute === 'function') {
+        webServerDisposers.push(disposeRoute)
+        return disposeRoute
+      }
     } catch {
       // Ignore if route collision or webServer unavailable
     }
+    return () => {}
   }
+
+  // Register Host Control Plane prefix on DSH's own webServer when available immediately
+  mountWebServer(adapter.getService?.('webServer'))
 
   function pushCoordinatorEvent(ev) {
     if (ev.type === 'approval.requested') {
@@ -862,6 +912,7 @@ export async function startTransport({
     host,
     getPublicUrl: () => publicEndpoint,
     getTunnelStatus: () => tunnelSupervisor?.status() ?? null,
+    mountWebServer,
     pushCoordinatorEvent,
     dispose,
   }
@@ -889,8 +940,9 @@ function isTrustedLocalOrigin(req) {
 
 function serveStaticFile(rootDir, pathname, res) {
   const safeRel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '')
-  const resolved = path.resolve(rootDir, safeRel)
-  if (!resolved.startsWith(path.resolve(rootDir))) {
+  const rootResolved = path.resolve(rootDir)
+  const resolved = path.resolve(rootResolved, safeRel)
+  if (resolved !== rootResolved && !resolved.startsWith(rootResolved + path.sep)) {
     return sendJson(res, 403, { error: 'forbidden_path' })
   }
   let target = resolved
@@ -927,7 +979,7 @@ function sendJson(res, status, data, extraHeaders = {}) {
   res.end(JSON.stringify(data))
 }
 
-function readJsonBody(req) {
+function readRawBody(req) {
   return new Promise((resolve, reject) => {
     let raw = ''
     req.on('data', (chunk) => {
@@ -937,25 +989,32 @@ function readJsonBody(req) {
         reject(new Error('payload_too_large'))
       }
     })
-    req.on('end', () => {
-      if (!raw) return resolve({})
-      try {
-        resolve(JSON.parse(raw))
-      } catch {
-        reject(new Error('invalid_json'))
-      }
-    })
+    req.on('end', () => resolve(raw))
     req.on('error', reject)
   })
 }
 
-function extractBearerToken(req, parsedUrl) {
+async function readJsonBody(req) {
+  const raw = await readRawBody(req)
+  if (!raw) return {}
+  try {
+    return JSON.parse(raw)
+  } catch {
+    throw new Error('invalid_json')
+  }
+}
+
+function timingSafeStringEqual(a, b) {
+  const bufA = Buffer.from(String(a ?? ''), 'utf8')
+  const bufB = Buffer.from(String(b ?? ''), 'utf8')
+  if (bufA.length === 0 || bufA.length !== bufB.length) return false
+  return crypto.timingSafeEqual(bufA, bufB)
+}
+
+function extractBearerToken(req) {
   const authHeader = req.headers.authorization || ''
   if (authHeader.startsWith('Bearer ')) {
     return authHeader.slice(7).trim()
-  }
-  if (parsedUrl.pathname === '/api/v1/stream') {
-    return parsedUrl.searchParams.get('token') || ''
   }
   return ''
 }

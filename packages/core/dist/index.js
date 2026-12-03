@@ -8,25 +8,12 @@ import { startTransport } from './transports/server.js'
 export const name = 'dsh-silkline'
 
 /**
- * Explicit Cordis service dependency declaration.
- * Keep required empty so missing optional host services never trap the plugin in `pending` state.
+ * Explicit Cordis service dependency declaration (array form required by Cordis 4.x).
+ * Optional services (`webServer`, `sessionProjections`, `agents`, `approval`, etc.) are resolved lazily or via `ctx.inject`.
  */
-export const inject = {
-  required: [],
-  optional: [
-    'sessionProjections',
-    'agents',
-    'approval',
-    'userQuestions',
-    'typertGateway',
-    'sessionController',
-    'permissionPresets',
-    'webServer',
-    'connection',
-  ],
-}
+export const inject = []
 
-export const Config = {
+export const DEFAULT_CONFIG = {
   host: '127.0.0.1',
   port: 3091,
   transport: 'lan', // 'lan' | 'tailscale' | 'cloudflare-tunnel'
@@ -42,7 +29,7 @@ export const Config = {
  * binds all timers, sockets, and subprocesses inside `ctx.effect()`.
  */
 export function apply(ctx, userConfig = {}) {
-  const config = { ...Config, ...userConfig }
+  const config = { ...DEFAULT_CONFIG, ...userConfig }
   const notificationListeners = new Set()
   const imCallbackHandlers = new Map() // channel -> async (payload) => result
   let imTester = null
@@ -134,10 +121,33 @@ export function apply(ctx, userConfig = {}) {
         }
       }
     },
-  }).then((handle) => {
-    transportRef = handle
-    return handle
   })
+    .then((handle) => {
+      transportRef = handle
+      return handle
+    })
+    .catch((err) => {
+      const logger = typeof ctx?.logger === 'function' ? ctx.logger('dsh-silkline') : config.logger
+      logger?.error?.(`[dsh-silkline] transport startup failed: ${err?.message || err}`)
+      return null
+    })
+
+  if (typeof ctx?.inject === 'function') {
+    ctx.inject(['webServer'], (wsCtx) => {
+      if (!wsCtx?.webServer) return undefined
+      let disposeRoute = null
+      let cancelled = false
+      void readyPromise.then((handle) => {
+        if (!cancelled && handle?.mountWebServer) {
+          disposeRoute = handle.mountWebServer(wsCtx.webServer)
+        }
+      })
+      return () => {
+        cancelled = true
+        if (typeof disposeRoute === 'function') disposeRoute()
+      }
+    })
+  }
 
   if (typeof ctx?.effect === 'function') {
     ctx.effect(() => {

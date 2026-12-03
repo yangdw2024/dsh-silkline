@@ -1,13 +1,11 @@
 import crypto from 'node:crypto'
+import net from 'node:net'
 
 export const name = 'dsh-silkline-im'
 
-export const inject = {
-  required: ['silklineBridge'],
-  optional: [],
-}
+export const inject = ['silklineBridge']
 
-export const Config = {
+export const DEFAULT_CONFIG = {
   notifyOnApproval: true,
   notifyOnQuestion: true,
   notifyOnTurnComplete: true,
@@ -29,11 +27,53 @@ export const Config = {
     webhookUrl: '',
     signingSecret: '',
     verificationToken: '',
+    encryptKey: '',
   },
   wecom: {
     enabled: false,
     webhookUrl: '',
   },
+}
+
+function isPrivateOrLoopbackHost(hostname) {
+  const h = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '')
+  if (!h || h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal')) return true
+  const ipVer = net.isIP(h)
+  if (ipVer === 4) {
+    const parts = h.split('.').map(Number)
+    if (parts[0] === 0 || parts[0] === 10 || parts[0] === 127) return true
+    if (parts[0] === 169 && parts[1] === 254) return true
+    if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true
+    if (parts[0] === 192 && parts[1] === 168) return true
+    if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) return true
+    return false
+  }
+  if (ipVer === 6) {
+    if (h === '::1' || h === '::' || h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd')) {
+      return true
+    }
+    if (h.startsWith('::ffff:')) {
+      return isPrivateOrLoopbackHost(h.slice(7))
+    }
+    return false
+  }
+  return false
+}
+
+export function assertSafeWebhookUrl(rawUrl) {
+  let u
+  try {
+    u = new URL(String(rawUrl || '').trim())
+  } catch {
+    throw new Error('invalid_webhook_url')
+  }
+  if (u.protocol !== 'https:') {
+    throw new Error('webhook_must_be_https')
+  }
+  if (isPrivateOrLoopbackHost(u.hostname)) {
+    throw new Error('webhook_ssrf_blocked')
+  }
+  return u.toString()
 }
 
 /**
@@ -59,7 +99,7 @@ export function apply(ctx, userConfig = {}) {
 
   function resolveEffectiveConfig() {
     const stored = bridge.imConfigStore?.get?.() ?? {}
-    return mergeImConfig(mergeImConfig(Config, stored), userConfig)
+    return mergeImConfig(mergeImConfig(DEFAULT_CONFIG, stored), userConfig)
   }
 
   const offImConfig = bridge.imConfigStore?.onChange?.(() => {
@@ -386,6 +426,10 @@ export function apply(ctx, userConfig = {}) {
    * Handles Feishu interactive card button callbacks.
    */
   async function handleFeishuCallback(body) {
+    config = resolveEffectiveConfig()
+    if (config.feishu?.enabled !== true) {
+      return { handled: false, error: 'feishu_disabled' }
+    }
     const value = body?.action?.value
     if (!value || typeof value !== 'object') {
       return { handled: false }
@@ -574,7 +618,8 @@ export function apply(ctx, userConfig = {}) {
 }
 
 async function sendBarkPush({ config, title, body, url, fetchImpl }) {
-  const endpoint = `${config.serverUrl.replace(/\/$/, '')}/push`
+  const base = assertSafeWebhookUrl(config.serverUrl).replace(/\/$/, '')
+  const endpoint = `${base}/push`
   const payload = {
     device_key: config.deviceKey,
     title,
@@ -673,6 +718,7 @@ async function editTelegramCard({ config, messageId, text, fetchImpl }) {
 }
 
 async function sendFeishuCard({ config, title, markdown, template, actions = [], fetchImpl }) {
+  const webhookUrl = assertSafeWebhookUrl(config.webhookUrl)
   const timestamp = String(Math.floor(Date.now() / 1000))
   const elements = [{ tag: 'markdown', content: markdown }]
   if (Array.isArray(actions) && actions.length > 0) {
@@ -693,7 +739,7 @@ async function sendFeishuCard({ config, title, markdown, template, actions = [],
     bodyObj.timestamp = timestamp
     bodyObj.sign = crypto.createHmac('sha256', stringToSign).update('').digest('base64')
   }
-  await fetchImpl(config.webhookUrl, {
+  await fetchImpl(webhookUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json; charset=utf-8' },
     body: JSON.stringify(bodyObj),
@@ -701,7 +747,8 @@ async function sendFeishuCard({ config, title, markdown, template, actions = [],
 }
 
 async function sendWecomMarkdown({ config, markdown, fetchImpl }) {
-  await fetchImpl(config.webhookUrl, {
+  const webhookUrl = assertSafeWebhookUrl(config.webhookUrl)
+  await fetchImpl(webhookUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json; charset=utf-8' },
     body: JSON.stringify({

@@ -4,7 +4,7 @@
     - id: dsh-silkline
       name: dsh-silkline
       config:
-        host: 127.0.0.1
+        host: 0.0.0.0
         port: 3091
         transport: lan
         approvalMode: concurrent

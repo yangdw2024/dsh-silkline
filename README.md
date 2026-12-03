@@ -1,7 +1,7 @@
-# 🪁 丝鸢 · DSH Silkline (`dsh-silkline`) `v0.3.0`
+# 丝鸢 · DSH Silkline (`dsh-silkline`) `v0.3.1`
 
 > **让 Agent 在工作站放飞干活，把牵引丝线握在口袋里。**  
-> 面向 [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) `0.2.x` 的零客户端安装、跨公网/内网 E2EE v2 安全直连、**桌面/手机双端并发审批与提问竞速**、以及 **Bark / Telegram / 飞书 / 企业微信双向卡片**的原生 Cordis 插件 Bundle（MIT 开源协议）。
+> 面向 [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) `0.2.x` 的零客户端安装、跨公网/内网 E2EE v2 安全直连、**桌面/手机双端并发审批与提问竞速**、以及 **Bark / Telegram / 飞书双向卡片 + 企业微信单向 Markdown Webhook** 的原生 Cordis 插件 Bundle（MIT 开源协议）。
 
 ## 核心特性
 
@@ -16,7 +16,15 @@
   - **L1 只读工作区变更审阅**：手机端在批准高危操作或 `git push` 前直接查看 `git status` 与统一 Diff；
   - **L2/L3 远程新开会话、模型与权限预设切换**（完整对齐 DSH `0.2.2` `session/modelCatalog`、`session/selectModel`、`permissionPresets.set`）。
 - **双端并发竞速审批（`concurrent` 默认模式）与 `userQuestions` / `plan-review` 桥接**：保留 `companion` / `takeover` 模式、400 条 `callId` 日志回扫、`facts` 高危摘要与原子级“附言驳回”。
-- **双向 IM 卡片闭环**：支持 Bark（高危分级强提醒）、Telegram Bot（Webhook / 长轮询 + 内联按钮 + 回复附言驳回）、飞书交互卡片与企业微信 Webhook。
+- **IM 通知与交互联动**：支持 Bark（高危分级强提醒）、Telegram Bot（Webhook / 长轮询 + 内联按钮 + 回复附言驳回）、飞书交互卡片（需配置 Verification Token / Encrypt Key 验签回调）以及企业微信群机器人（仅单向 Markdown 推送，不支持按钮回调）。
+
+## 运行环境与外部依赖声明
+
+- **宿主与运行时**：Node.js >= 20.0.0、DSH Desktop `>=0.2.2-rc.1 <0.4.0-0`。
+- **可选外部命令行工具**：
+  - `git`：用于 L1 只读工作区状态与统一 Diff 审阅（未安装或非 Git 目录时安全降级）。
+  - `cloudflared`（Cloudflare Tunnel）或 `tailscale`（Tailscale Serve）：仅在启用远程公网/内网穿透模式时按需调用；默认仅启用本地或局域网直连（`host: 0.0.0.0`、`port: 3091`）。
+- **公网暴露与安全提醒**：启用公网隧道模式会暴露加密通道至公网；请勿在未知来源设备确认配对码，并在不再需要远程控制时及时在桌面端「设备管理」中吊销设备或切回仅本地模式。
 
 ## 安装方式
 
@@ -40,13 +48,9 @@ dsh --profile web --patch /绝对路径/dsh-silkline/cordis.dev.yml
 
 安装激活后，打开 DSH 页面右上角 **设置 → 丝鸢 Silkline**（或点击左下角丝鸢图标）即可点击「生成配对二维码」或配置 IM 通道。
 
-### 无头服务器（SSH / Docker）配对确认
+### 宿主管理接口
 
-```bash
-curl -X POST http://127.0.0.1:3091/api/v1/host/pairings/confirm \
-  -H "Content-Type: application/json" \
-  -d '{"otp":"123456","level":3}'
-```
+配对确认与设备管理通过 DSH 主服务已鉴权路由 `/api/silkline/host/*`（如 `POST /api/silkline/host/pairings/confirm`）在桌面端「设置 → 丝鸢 Silkline」或侧栏弹层完成。
 
 ## 安全模型与文档
 

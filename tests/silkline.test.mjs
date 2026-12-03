@@ -1,10 +1,14 @@
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { Readable } from 'node:stream'
 import test from 'node:test'
 
+import * as CorePlugin from '../packages/core/dist/index.js'
+import * as ChannelImPlugin from '../packages/channel-im/dist/index.js'
 import { apply as applyIm } from '../packages/channel-im/dist/index.js'
 import { apply as applySilkline } from '../packages/core/dist/index.js'
 import {
@@ -29,6 +33,7 @@ function createMockDshKernel() {
   const followupCalls = []
   const steerCalls = []
   const cancelCalls = []
+  const registeredWebRoutes = []
   let hostUiFallbackCount = 0
 
   const mockSession = {
@@ -72,6 +77,19 @@ function createMockDshKernel() {
       list: () => [mockAgent],
       get: (id) => (id === 'sess_alpha' ? mockAgent : undefined),
       turnBoundaryOf: () => ({ turn: 1, step: 2, open: true }),
+    },
+    webServer: {
+      register(route) {
+        registeredWebRoutes.push(route)
+        return () => {}
+      },
+    },
+    get(serviceName) {
+      return ctx[serviceName] ?? null
+    },
+    inject(_services, cb) {
+      if (typeof cb === 'function') cb(ctx)
+      return () => {}
     },
     provide(serviceName, instance) {
       ctx[serviceName] = instance
@@ -123,8 +141,49 @@ function createMockDshKernel() {
     followupCalls,
     steerCalls,
     cancelCalls,
+    registeredWebRoutes,
     getHostUiFallbackCount: () => hostUiFallbackCount,
   }
+}
+
+async function hostReq(kernel, subpath, { method = 'GET', body, headers = {} } = {}) {
+  const route = kernel.registeredWebRoutes.find((r) => r.path === '/api/silkline/host')
+  assert.ok(route, 'Host control route /api/silkline/host must be registered on DSH webServer')
+  const raw = body !== undefined ? JSON.stringify(body) : ''
+  const req = Readable.from(raw ? [Buffer.from(raw, 'utf8')] : [])
+  req.method = method
+  req.url = `/api/silkline/host${subpath}`
+  req.headers = { 'content-type': 'application/json', ...Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v])) }
+  req.destroy = () => {}
+
+  return new Promise((resolve) => {
+    let status = 200
+    const resHeaders = {}
+    const chunks = []
+    const res = {
+      setHeader(k, v) {
+        resHeaders[k.toLowerCase()] = v
+      },
+      writeHead(code, hdrs = {}) {
+        status = code
+        for (const [k, v] of Object.entries(hdrs)) resHeaders[k.toLowerCase()] = v
+      },
+      end(chunk) {
+        if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8'))
+        const text = Buffer.concat(chunks).toString('utf8')
+        let data = {}
+        try {
+          data = text ? JSON.parse(text) : {}
+        } catch {
+          data = {}
+        }
+        resolve({ status, data, headers: resHeaders })
+      },
+    }
+    Promise.resolve(route.handler(req, res)).catch((err) => {
+      resolve({ status: 500, data: { error: err?.message || 'handler_error' }, headers: resHeaders })
+    })
+  })
 }
 
 async function jsonReq(baseUrl, pathname, { method = 'GET', token, body } = {}) {
@@ -168,12 +227,12 @@ test('E2E 1: Zero-Trust Pairing (Headless OTP + Single-Use Redeem), SHA-256 Stor
     assert.equal(beforeConfirm.status, 200)
     assert.equal(beforeConfirm.data.pending, true)
 
-    // 3. Host confirms via loopback admin endpoint using pending OTP
-    const hostList = await jsonReq(baseUrl, '/api/v1/host/pairings')
+    // 3. Host confirms via DSH webServer control route using pending OTP
+    const hostList = await hostReq(kernel, '/pairings')
     assert.equal(hostList.data.pairings.length, 1)
     const otp = hostList.data.pairings[0].otp
 
-    const confirmRes = await jsonReq(baseUrl, '/api/v1/host/pairings/confirm', {
+    const confirmRes = await hostReq(kernel, '/pairings/confirm', {
       method: 'POST',
       body: { otp, level: 1 },
     })
@@ -219,7 +278,7 @@ test('E2E 1: Zero-Trust Pairing (Headless OTP + Single-Use Redeem), SHA-256 Stor
     assert.equal(l1Mode.status, 403)
 
     // 7. Revoke device immediately invalidates token
-    await jsonReq(baseUrl, '/api/v1/host/devices/revoke', {
+    await hostReq(kernel, '/devices/revoke', {
       method: 'POST',
       body: { deviceId: redeem1.data.deviceId },
     })
@@ -415,8 +474,15 @@ test('E2E 3: Companion Mode Pass-Through, AbortSignal Cancellation & SSE sinceSe
       })
     }
 
-    const sseResp = await fetch(
+    // Query-string ?token= must be rejected to prevent token leakage in proxy/URL logs
+    const queryTokResp = await fetch(
       `${baseUrl}/api/v1/stream?token=${encodeURIComponent(token)}&sessionId=sess_alpha&sinceSeq=1`
+    )
+    assert.equal(queryTokResp.status, 401)
+
+    const sseResp = await fetch(
+      `${baseUrl}/api/v1/stream?sessionId=sess_alpha&sinceSeq=1`,
+      { headers: { Authorization: `Bearer ${token}` } }
     )
     assert.equal(sseResp.status, 200)
     const reader = sseResp.body.getReader()
@@ -540,6 +606,10 @@ function createDsh022Kernel() {
 
   const ctx = {
     get: (name) => services[name] ?? null,
+    inject: (_deps, cb) => {
+      if (typeof cb === 'function') cb(ctx)
+      return () => {}
+    },
     provide: (name, inst) => {
       services[name] = inst
       ctx[name] = inst
@@ -776,11 +846,30 @@ test('E2E 5: User Questions & Plan-Review Bridge + Telegram/Feishu/WeCom Callbac
     assert.equal(qList.data.questions.length, 1)
     const qId = qList.data.questions[0].id
 
-    // 2. Answer via Feishu interactive card webhook callback!
+    // 2. Feishu webhook callback must fail closed when disabled/unauthenticated, then succeed after enabling with valid token & signature
+    const fsDisabledRes = await jsonReq(baseUrl, '/api/v1/im/feishu/callback', {
+      method: 'POST',
+      body: { type: 'url_verification', challenge: 'xyz_challenge', token: 'fs_tok_123' },
+    })
+    assert.equal(fsDisabledRes.status, 403)
+
+    const enableFs = await hostReq(kernel, '/im-config', {
+      method: 'POST',
+      body: { feishu: { enabled: true, verificationToken: 'fs_tok_123' } },
+    })
+    assert.equal(enableFs.status, 200)
+
+    const fsWrongTok = await jsonReq(baseUrl, '/api/v1/im/feishu/callback', {
+      method: 'POST',
+      body: { type: 'url_verification', challenge: 'xyz_challenge', token: 'wrong_tok' },
+    })
+    assert.equal(fsWrongTok.status, 403)
+
     const challengeRes = await jsonReq(baseUrl, '/api/v1/im/feishu/callback', {
       method: 'POST',
       body: { type: 'url_verification', challenge: 'xyz_challenge', token: 'fs_tok_123' },
     })
+    assert.equal(challengeRes.status, 200)
     assert.equal(challengeRes.data.challenge, 'xyz_challenge')
 
     const fsCallback = await jsonReq(baseUrl, '/api/v1/im/feishu/callback', {
@@ -793,6 +882,43 @@ test('E2E 5: User Questions & Plan-Review Bridge + Telegram/Feishu/WeCom Callbac
     })
     assert.equal(fsCallback.status, 200)
     assert.match(fsCallback.data.header.title.content, /提问已作答/)
+
+    // 2b. Feishu encryptKey requires valid X-Lark-Signature
+    const enableFsSig = await hostReq(kernel, '/im-config', {
+      method: 'POST',
+      body: { feishu: { enabled: true, verificationToken: 'fs_tok_123', encryptKey: 'fs_enc_key_456' } },
+    })
+    assert.equal(enableFsSig.status, 200)
+
+    const badSigRes = await fetch(`${baseUrl}/api/v1/im/feishu/callback`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Lark-Request-Timestamp': '1700000000',
+        'X-Lark-Request-Nonce': 'nonce1',
+        'X-Lark-Signature': 'deadbeef',
+      },
+      body: JSON.stringify({ type: 'url_verification', challenge: 'sig_ok', token: 'fs_tok_123' }),
+    })
+    assert.equal(badSigRes.status, 403)
+
+    const rawSigBody = JSON.stringify({ type: 'url_verification', challenge: 'sig_ok', token: 'fs_tok_123' })
+    const goodSig = crypto
+      .createHash('sha256')
+      .update('1700000000' + 'nonce1' + 'fs_enc_key_456' + rawSigBody, 'utf8')
+      .digest('hex')
+    const goodSigRes = await fetch(`${baseUrl}/api/v1/im/feishu/callback`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Lark-Request-Timestamp': '1700000000',
+        'X-Lark-Request-Nonce': 'nonce1',
+        'X-Lark-Signature': goodSig,
+      },
+      body: rawSigBody,
+    })
+    assert.equal(goodSigRes.status, 200)
+    assert.equal((await goodSigRes.json()).challenge, 'sig_ok')
 
     const qAnswer = await qPromise
     assert.deepEqual(qAnswer, { answers: [{ id: 'q_plan', selected: ['允许执行'] }] })
@@ -837,11 +963,11 @@ test('E2E 6: E2EE v2 (AES-256-GCM + Anti-Replay), Fail-Closed RBAC, Dormant Gate
 
   try {
     // 1. Host control-plane route mounted on DSH webServer & pure-JS QR SVG generation
-    assert.ok(kernel.registeredWebRoutes.some((r) => r.path === '/api/silkline/host/'))
+    assert.ok(kernel.registeredWebRoutes.some((r) => r.path === '/api/silkline/host'))
     const qrSvg = renderQrSvg('https://host.ts.net/#pair=pair_1.secret_1')
     assert.match(qrSvg, /^<svg[^>]+viewBox="/)
 
-    const qrResp = await jsonReq(baseUrl, '/api/v1/host/pairings', {
+    const qrResp = await hostReq(kernel, '/pairings', {
       method: 'POST',
       body: { deviceName: 'QR Phone', level: 3 },
     })
@@ -910,7 +1036,9 @@ test('E2E 6: E2EE v2 (AES-256-GCM + Anti-Replay), Fail-Closed RBAC, Dormant Gate
     assert.equal((await replayResp.json()).error, 'e2ee_replay_detected')
 
     // 6. E2EE SSE stream (`?e2ee=1`) delivers `event: sealed` decryptable with `keys.down`
-    const sseResp = await fetch(`${baseUrl}/api/v1/stream?token=${encodeURIComponent(token)}&e2ee=1`)
+    const sseResp = await fetch(`${baseUrl}/api/v1/stream?e2ee=1`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
     assert.equal(sseResp.status, 200)
     const reader = sseResp.body.getReader()
     let sseChunk = ''
@@ -932,7 +1060,7 @@ test('E2E 6: E2EE v2 (AES-256-GCM + Anti-Replay), Fail-Closed RBAC, Dormant Gate
     assert.equal(decryptedEvent.approvalMode, 'takeover')
 
     // 7. Update IM config via host control plane & verify secrets remain masked
-    const imSave = await jsonReq(baseUrl, '/api/v1/host/im-config', {
+    const imSave = await hostReq(kernel, '/im-config', {
       method: 'POST',
       body: { bark: { enabled: true, deviceKey: 'secret_bark_999' } },
     })
@@ -1072,7 +1200,7 @@ test('E2E 7: v0.3.0 Read-Only Git Diff, Model/Permission RBAC, Bearer SSE, Host 
     assert.match(firstChunk, /event: sealed/)
 
     // 4. Live device level downgrade (L3 -> L1) immediately blocks L3 endpoint
-    const lvlRes = await jsonReq(baseUrl, '/api/v1/host/devices/level', {
+    const lvlRes = await hostReq(kernel, '/devices/level', {
       method: 'POST',
       body: { deviceId: l3Data.deviceId, level: 1 },
     })
@@ -1085,23 +1213,23 @@ test('E2E 7: v0.3.0 Read-Only Git Diff, Model/Permission RBAC, Bearer SSE, Host 
     assert.equal(blockedAfterDowngrade.status, 403)
 
     // 5. Self-check, sanitized diagnostics & IM one-click test
-    const selfCheck = await jsonReq(baseUrl, '/api/v1/host/selfcheck')
+    const selfCheck = await hostReq(kernel, '/selfcheck')
     assert.equal(selfCheck.status, 200)
     assert.ok(selfCheck.data.checks.some((c) => c.id === 'local_port' && c.status === 'pass'))
 
-    const diag = await jsonReq(baseUrl, '/api/v1/host/diagnostics')
+    const diag = await hostReq(kernel, '/diagnostics')
     assert.equal(diag.status, 200)
     assert.ok(!JSON.stringify(diag.data).includes(l3Data.token), 'Diagnostics must never contain tokens')
     assert.ok(!JSON.stringify(diag.data).includes('bark_test_key'), 'Diagnostics must never contain IM keys')
 
-    const imTest = await jsonReq(baseUrl, '/api/v1/host/im-test', {
+    const imTest = await hostReq(kernel, '/im-test', {
       method: 'POST',
       body: { channel: 'bark' },
     })
     assert.equal(imTest.status, 200)
     assert.equal(imTestPayloads.length, 1)
 
-    const transportHot = await jsonReq(baseUrl, '/api/v1/host/transport', {
+    const transportHot = await hostReq(kernel, '/transport', {
       method: 'POST',
       body: { transport: 'lan' },
     })
@@ -1190,12 +1318,16 @@ test('E2E 8: Real DSH 0.2.2-rc.3 Contracts (modelCatalog, selectModel, permissio
   const baseUrl = `http://127.0.0.1:${handle.port}`
 
   try {
-    // 1. CSRF / Origin Guard rejects cross-site browser origin on host loopback routes
-    const evilResp = await fetch(`${baseUrl}/api/v1/host/status`, {
+    // 1. Port 3091 must NOT expose /api/v1/host/* (404), and webServer /api/silkline/host rejects cross-site origins
+    const portHostRes = await fetch(`${baseUrl}/api/v1/host/status`)
+    assert.equal(portHostRes.status, 404)
+    assert.equal((await portHostRes.json()).error, 'host_control_requires_dsh_webserver')
+
+    const evilResp = await hostReq(kernel, '/status', {
       headers: { Origin: 'https://evil.example.com', 'Sec-Fetch-Site': 'cross-site' },
     })
     assert.equal(evilResp.status, 403)
-    assert.equal((await evilResp.json()).error, 'host_origin_forbidden')
+    assert.equal(evilResp.data.error, 'host_local_only')
 
     const pair = await jsonReq(baseUrl, '/api/v1/pair/request', {
       method: 'POST',
@@ -1266,9 +1398,9 @@ test('E2E 8: Real DSH 0.2.2-rc.3 Contracts (modelCatalog, selectModel, permissio
       reason: 'Quick popover test',
     })
     await new Promise((r) => setTimeout(r, 30))
-    const pendingList = (await jsonReq(baseUrl, '/api/v1/host/status')).data.pendingApprovals
+    const pendingList = (await hostReq(kernel, '/status')).data.pendingApprovals
     assert.equal(pendingList.length, 1)
-    const hostDecide = await jsonReq(baseUrl, '/api/v1/host/approvals/decide', {
+    const hostDecide = await hostReq(kernel, '/approvals/decide', {
       method: 'POST',
       body: { approvalId: pendingList[0].id, decision: 'allowed-once' },
     })
@@ -1316,4 +1448,30 @@ test('Unit 9: E2EE v2 Rejects Tampered Ciphertext, Wrong Key, Wrong AAD, Replay 
   const staleRes = mgr.openHttpRequest({ device, method: 'POST', pathname: '/api/v1/mode', envelope: staleEnv })
   assert.equal(staleRes.ok, false)
   assert.equal(staleRes.error, 'e2ee_timestamp_skew')
+})
+
+test('Unit 10: Cordis 4.x Array Inject, No Plain Config Export & SSRF Webhook Rejection', async () => {
+  assert.ok(Array.isArray(CorePlugin.inject), 'CorePlugin.inject must be a Cordis 4.x array')
+  assert.equal(CorePlugin.Config, undefined, 'CorePlugin must not export a plain Config object')
+  assert.ok(Array.isArray(ChannelImPlugin.inject), 'ChannelImPlugin.inject must be a Cordis 4.x array')
+  assert.equal(ChannelImPlugin.Config, undefined, 'ChannelImPlugin must not export a plain Config object')
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'silkline-unit-10-'))
+  const kernel = createDsh022Kernel()
+  const plugin = applySilkline(kernel.ctx, {
+    host: '127.0.0.1',
+    port: 0,
+    stateDir: tmpDir,
+  })
+  await plugin.ready
+  try {
+    const badWebhook = await hostReq(kernel, '/im-config', {
+      method: 'POST',
+      body: { feishu: { enabled: true, webhookUrl: 'http://127.0.0.1:9090/hook' } },
+    })
+    assert.ok(badWebhook.status >= 400, 'Private/loopback webhook URL must be rejected')
+  } finally {
+    await kernel.ctx.disposeAll()
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
 })

@@ -1,7 +1,7 @@
 {
   "name": "dsh-silkline",
-  "version": "0.3.0",
-  "description": "DSH Silkline (丝鸢) — Zero-install mobile PWA, concurrent desktop/mobile approval & user-question race, E2EE v2 & IM cards for DeepSeek Harness",
+  "version": "0.3.1",
+  "description": "DSH Silkline (丝鸢) — Zero-install mobile PWA, concurrent desktop/mobile approval & user-question race, E2EE v2 & IM notifications (Bark, Telegram, Feishu interactive cards, WeCom one-way Markdown webhook) for DeepSeek Harness",
   "author": "yangdw2024",
   "license": "MIT",
   "repository": {
@@ -44,8 +44,8 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=24.9.0",
-    "dsh": ">=0.2.0-0 <0.3.0"
+    "node": ">=20.0.0",
+    "dsh": ">=0.2.2-rc.1 <0.4.0-0"
   },
   "dsh": {
     "bundle": {
@@ -53,7 +53,6 @@
     },
     "client": {
       "platform": "web",
-      "immediately": true,
       "inject": [
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-renderer"
@@ -61,11 +60,11 @@
     }
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "^4.0.1 || ^4.1.0",
-    "@deepseek-ai/dsh-agent": ">=0.2.0-0 <0.3.0",
-    "@deepseek-ai/dsh-session-projection": ">=0.2.0-0 <0.3.0",
-    "@deepseek-ai/dsh-user-approval": ">=0.2.0-0 <0.3.0",
-    "@deepseek-ai/dsh-user-questions": ">=0.2.0-0 <0.3.0"
+    "@deepseek-ai/cordis": "^4.0.1 || ^4.1.0 || ^4.2.0",
+    "@deepseek-ai/dsh-agent": ">=0.2.1-rc.2 <0.4.0-0",
+    "@deepseek-ai/dsh-session-projection": ">=0.2.1-rc.2 <0.4.0-0",
+    "@deepseek-ai/dsh-user-approval": ">=0.2.1-rc.2 <0.4.0-0",
+    "@deepseek-ai/dsh-user-questions": ">=0.2.1-rc.2 <0.4.0-0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh-agent": {

@@ -974,14 +974,16 @@ function appendTimelineEvent(ev) {
   state.lastSeqBySession.set(ev.sessionId, Math.max(state.lastSeqBySession.get(ev.sessionId) || 0, ev.seq))
 
   if (ev.type === 'tool/call' || ev.type === 'tool_call' || ev.type === 'assistant/tool_call') {
-    const callId = ev.data?.callId ?? ev.data?.id ?? `seq_${ev.seq}`
-    const toolName = ev.data?.toolName ?? ev.data?.name ?? 'tool'
-    const argsObj = ev.data?.args ?? ev.data?.input ?? ev.data?.arguments ?? ev.data
+    const payload = ev.data?.message && typeof ev.data.message === 'object' ? ev.data.message : ev.data
+    const callId = payload?.callId ?? payload?.id ?? ev.data?.callId ?? `seq_${ev.seq}`
+    const toolName = payload?.toolName ?? payload?.name ?? 'tool'
+    const argsObj = payload?.args ?? payload?.input ?? payload?.arguments ?? payload
     renderToolCallRow(callId, toolName, argsObj, ev.seq)
   } else if (ev.type === 'tool/result' || ev.type === 'tool_result' || ev.type === 'assistant/tool_result') {
-    const callId = ev.data?.callId ?? ev.data?.id
-    const isErr = Boolean(ev.data?.isError || ev.data?.error)
-    const resultText = formatToolResult(ev.data?.result ?? ev.data?.output ?? ev.data?.content ?? ev.data)
+    const payload = ev.data?.message && typeof ev.data.message === 'object' ? ev.data.message : ev.data
+    const callId = payload?.callId ?? payload?.id ?? ev.data?.callId
+    const isErr = Boolean(payload?.isError || payload?.error || ev.data?.isError || ev.data?.error)
+    const resultText = formatToolResult(payload?.result ?? payload?.output ?? payload?.content ?? payload)
     attachToolResult(callId, resultText, isErr)
   } else if (ev.type === 'user/message' || ev.type === 'assistant/message') {
     if (ev.type === 'assistant/message') {
@@ -991,7 +993,8 @@ function appendTimelineEvent(ev) {
         state.liveDraft = null
       }
     }
-    const text = extractMessageText(ev.data)
+    const payload = ev.data?.message && typeof ev.data.message === 'object' ? ev.data.message : ev.data
+    const text = extractMessageText(payload)
     if (text) {
       const div = document.createElement('div')
       div.className = `msg-card ${ev.type === 'user/message' ? 'user' : 'assistant'}`
@@ -1005,7 +1008,7 @@ function appendTimelineEvent(ev) {
     }
 
     // Handle embedded tool_use / tool_result blocks
-    const blocks = Array.isArray(ev.data?.content) ? ev.data.content : []
+    const blocks = Array.isArray(payload?.content) ? payload.content : []
     for (const blk of blocks) {
       if ((blk?.type === 'tool_use' || blk?.type === 'tool-call') && blk.id) {
         renderToolCallRow(blk.id, blk.name || 'tool', blk.input ?? blk.args ?? {}, ev.seq)
@@ -1083,9 +1086,10 @@ function formatToolResult(val) {
 }
 
 function extractMessageText(data) {
-  if (typeof data?.text === 'string') return data.text
-  if (Array.isArray(data?.content)) {
-    return data.content.filter((c) => c?.type === 'text' || typeof c?.text === 'string').map((c) => c.text || '').join('')
+  const msg = data?.message && typeof data.message === 'object' ? data.message : data
+  if (typeof msg?.text === 'string') return msg.text
+  if (Array.isArray(msg?.content)) {
+    return msg.content.filter((c) => c?.type === 'text' || typeof c?.text === 'string').map((c) => c.text || '').join('')
   }
   return ''
 }

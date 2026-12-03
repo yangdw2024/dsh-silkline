@@ -28,11 +28,8 @@ export interface SilklineImConfig {
 }
 
 export declare const name: 'dsh-silkline-im'
-export declare const inject: {
-  readonly required: readonly ['silklineBridge']
-  readonly optional: readonly []
-}
-export declare const Config: Required<SilklineImConfig>
+export declare const inject: readonly ['silklineBridge']
+export declare const DEFAULT_CONFIG: Required<SilklineImConfig>
 export declare function apply(
   ctx: unknown,
   config?: SilklineImConfig

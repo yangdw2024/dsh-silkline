@@ -1,7 +1,51 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+
+function isPrivateOrLoopbackHost(hostname) {
+  const h = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '')
+  if (!h || h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal')) return true
+  const ipVer = net.isIP(h)
+  if (ipVer === 4) {
+    const parts = h.split('.').map(Number)
+    if (parts[0] === 0 || parts[0] === 10 || parts[0] === 127) return true
+    if (parts[0] === 169 && parts[1] === 254) return true
+    if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true
+    if (parts[0] === 192 && parts[1] === 168) return true
+    if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) return true
+    return false
+  }
+  if (ipVer === 6) {
+    if (h === '::1' || h === '::' || h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd')) {
+      return true
+    }
+    if (h.startsWith('::ffff:')) {
+      return isPrivateOrLoopbackHost(h.slice(7))
+    }
+    return false
+  }
+  return false
+}
+
+function validateOptionalWebhookUrl(rawUrl, label) {
+  const s = String(rawUrl || '').trim()
+  if (!s) return ''
+  let u
+  try {
+    u = new URL(s)
+  } catch {
+    throw new Error(`Invalid ${label} URL`)
+  }
+  if (u.protocol !== 'https:') {
+    throw new Error(`${label} URL must use https:`)
+  }
+  if (isPrivateOrLoopbackHost(u.hostname)) {
+    throw new Error(`${label} URL cannot target loopback or private networks`)
+  }
+  return u.toString()
+}
 
 const DEFAULT_IM_CONFIG = {
   notifyOnApproval: true,
@@ -26,6 +70,7 @@ const DEFAULT_IM_CONFIG = {
     webhookUrl: '',
     signingSecret: '',
     verificationToken: '',
+    encryptKey: '',
   },
   wecom: {
     enabled: false,
@@ -124,6 +169,7 @@ export function createImConfigStore(config = {}) {
         webhookUrlMasked: maskUrl(current.feishu.webhookUrl),
         hasSigningSecret: Boolean(current.feishu.signingSecret),
         hasVerificationToken: Boolean(current.feishu.verificationToken),
+        hasEncryptKey: Boolean(current.feishu.encryptKey),
       },
       wecom: {
         enabled: Boolean(current.wecom.enabled),
@@ -136,14 +182,32 @@ export function createImConfigStore(config = {}) {
   function update(patch = {}) {
     const cleanPatch = { ...patch }
     // Preserve existing secrets if UI sends blank/masked values
-    if (cleanPatch.bark && cleanPatch.bark.deviceKey === '') delete cleanPatch.bark.deviceKey
+    if (cleanPatch.bark) {
+      cleanPatch.bark = { ...cleanPatch.bark }
+      if (cleanPatch.bark.deviceKey === '') delete cleanPatch.bark.deviceKey
+      if (cleanPatch.bark.serverUrl !== undefined) {
+        cleanPatch.bark.serverUrl =
+          validateOptionalWebhookUrl(cleanPatch.bark.serverUrl, 'Bark serverUrl') || 'https://api.day.app'
+      }
+    }
     if (cleanPatch.telegram && cleanPatch.telegram.botToken === '') delete cleanPatch.telegram.botToken
     if (cleanPatch.feishu) {
+      cleanPatch.feishu = { ...cleanPatch.feishu }
       if (cleanPatch.feishu.webhookUrl === '') delete cleanPatch.feishu.webhookUrl
+      else if (cleanPatch.feishu.webhookUrl !== undefined) {
+        cleanPatch.feishu.webhookUrl = validateOptionalWebhookUrl(cleanPatch.feishu.webhookUrl, 'Feishu webhookUrl')
+      }
       if (cleanPatch.feishu.signingSecret === '') delete cleanPatch.feishu.signingSecret
       if (cleanPatch.feishu.verificationToken === '') delete cleanPatch.feishu.verificationToken
+      if (cleanPatch.feishu.encryptKey === '') delete cleanPatch.feishu.encryptKey
     }
-    if (cleanPatch.wecom && cleanPatch.wecom.webhookUrl === '') delete cleanPatch.wecom.webhookUrl
+    if (cleanPatch.wecom) {
+      cleanPatch.wecom = { ...cleanPatch.wecom }
+      if (cleanPatch.wecom.webhookUrl === '') delete cleanPatch.wecom.webhookUrl
+      else if (cleanPatch.wecom.webhookUrl !== undefined) {
+        cleanPatch.wecom.webhookUrl = validateOptionalWebhookUrl(cleanPatch.wecom.webhookUrl, 'WeCom webhookUrl')
+      }
+    }
 
     current = merge(current, cleanPatch)
     if (!current.telegram.webhookSecret) {

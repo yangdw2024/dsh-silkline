@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { deriveApprovalFacts } from '../approval/facts.js'
 
@@ -24,10 +25,10 @@ export function createDshV02Adapter(ctx, options = {}) {
         const svc = ctx.get(name)
         if (svc !== undefined && svc !== null) return svc
       }
+      return ctx?.[name] ?? null
     } catch {
-      // Service unavailable or outside inject scope
+      return null
     }
-    return ctx?.[name] ?? null
   }
 
   function gatewayOf() {
@@ -200,18 +201,26 @@ export function createDshV02Adapter(ctx, options = {}) {
 
     subscribeEvent(
       'agent/assistant-stream',
-      (frame) => {
+      (payload) => {
+        const f = payload?.frame && typeof payload.frame === 'object' ? payload.frame : payload
         const sessionId =
-          frame?.sessionId ?? frame?.agent?.session?.id ?? frame?.agentId ?? 'default'
+          payload?.sessionId ??
+          payload?.agent?.session?.id ??
+          payload?.agent?.id ??
+          f?.sessionId ??
+          payload?.agentId ??
+          'default'
+        const rawType = f?.phase ?? f?.type ?? 'chunk'
+        const rawKind = f?.channel ?? f?.kind ?? (rawType === 'reasoning' ? 'thinking' : 'text')
         emit({
           kind: 'assistant.stream',
           sessionId,
-          phase: frame?.phase ?? frame?.type ?? 'chunk',
-          channel: frame?.channel ?? frame?.kind ?? 'text',
-          turn: frame?.turn,
-          step: frame?.step,
-          index: frame?.index ?? 0,
-          delta: frame?.delta ?? frame?.text ?? '',
+          phase: rawType,
+          channel: rawKind,
+          turn: f?.turn ?? payload?.turn,
+          step: f?.step ?? payload?.step,
+          index: f?.index ?? payload?.index ?? 0,
+          delta: f?.delta ?? f?.chunk ?? f?.text ?? '',
         })
       },
       { global: true }
@@ -233,17 +242,33 @@ export function createDshV02Adapter(ctx, options = {}) {
   }
 
   // Subscribe to sessionProjections incremental change feed when available
+  // Supports both real DSH 3-arg `(session, changes, seq)` and 1-arg `(change)` signatures.
   const projService = getService('sessionProjections')
-  if (typeof projService?.onEventChanged === 'function') {
-    const offProj = projService.onEventChanged((change) => {
-      const sessionId = change?.session?.id ?? change?.sessionId ?? 'default'
+  const projHandler = (arg1, arg2, arg3) => {
+    if (arg2 !== undefined) {
+      const sessionId = arg1?.id ?? arg1?.sessionId ?? 'default'
+      const units = Array.isArray(arg2) ? arg2 : Object.keys(arg2 || {})
       emit({
         kind: 'projection.changed',
         sessionId,
-        asOfSeq: change?.asOfSeq ?? 0,
-        units: change?.units ?? [],
+        asOfSeq: Number.isFinite(arg3) ? arg3 : arg1?.seq ?? 0,
+        units,
       })
+      return
+    }
+    const sessionId = arg1?.session?.id ?? arg1?.sessionId ?? 'default'
+    emit({
+      kind: 'projection.changed',
+      sessionId,
+      asOfSeq: arg1?.asOfSeq ?? 0,
+      units: arg1?.units ?? [],
     })
+  }
+  if (typeof projService?.onChanged === 'function') {
+    const offProj = projService.onChanged(projHandler)
+    if (typeof offProj === 'function') disposers.push(offProj)
+  } else if (typeof projService?.onEventChanged === 'function') {
+    const offProj = projService.onEventChanged(projHandler)
     if (typeof offProj === 'function') disposers.push(offProj)
   }
 
@@ -299,7 +324,7 @@ export function createDshV02Adapter(ctx, options = {}) {
       const req = { namespace: 'session', method: 'follow', args: { request: { address, maxMessages: 1 } } }
       const peer = peerOf()
       if (peer) req.peer = peer
-      const frames = gw.stream(req)
+      const frames = await gw.stream(req)
       for await (const frame of frames) {
         if (frame?.type === 'snapshot' && Number.isSafeInteger(frame.cursor)) {
           throughSeq = frame.cursor
@@ -708,8 +733,43 @@ export function createDshV02Adapter(ctx, options = {}) {
     throw new Error(`Permission switch unsupported for session "${sessionId}"`)
   }
 
+  function isAllowedSessionCwd(candidatePath) {
+    let realTarget
+    try {
+      realTarget = fs.realpathSync(candidatePath)
+      if (!fs.statSync(realTarget).isDirectory()) return false
+    } catch {
+      return false
+    }
+    const allowedRoots = new Set([os.homedir(), os.tmpdir(), process.cwd()])
+    const wdSvc = getService('workingDirectory')
+    if (wdSvc?.defaultDirectory) allowedRoots.add(wdSvc.defaultDirectory)
+    for (const ag of listAgents()) {
+      if (ag.workspace) allowedRoots.add(ag.workspace)
+    }
+    for (const root of allowedRoots) {
+      try {
+        const realRoot = fs.realpathSync(root)
+        const rel = path.relative(realRoot, realTarget)
+        if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) {
+          return true
+        }
+      } catch {
+        // ignore invalid root
+      }
+    }
+    return false
+  }
+
   async function createSession({ workspace, cwd, workspaceId, agentPreset, title } = {}) {
-    const cleanCwd = cwd || workspace ? path.resolve(String(cwd || workspace)) : process.cwd()
+    let cleanCwd = process.cwd()
+    if (!workspaceId && (cwd || workspace)) {
+      const proposed = path.resolve(String(cwd || workspace))
+      if (!isAllowedSessionCwd(proposed)) {
+        throw new Error('cwd_outside_allowed_roots')
+      }
+      cleanCwd = fs.realpathSync(proposed)
+    }
     const sessionCtrl = getService('sessionController')
     if (sessionCtrl && typeof sessionCtrl.create === 'function') {
       const created = await sessionCtrl.create({

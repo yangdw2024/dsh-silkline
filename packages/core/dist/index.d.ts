@@ -132,21 +132,8 @@ declare module '@deepseek-ai/cordis' {
 }
 
 export declare const name: 'dsh-silkline'
-export declare const inject: {
-  readonly required: readonly []
-  readonly optional: readonly [
-    'sessionProjections',
-    'agents',
-    'approval',
-    'userQuestions',
-    'typertGateway',
-    'sessionController',
-    'permissionPresets',
-    'webServer',
-    'connection',
-  ]
-}
-export declare const Config: Required<
+export declare const inject: readonly []
+export declare const DEFAULT_CONFIG: Required<
   Pick<
     SilklineConfig,
     'host' | 'port' | 'transport' | 'approvalMode' | 'approvalTimeoutSec' | 'defaultDeviceLevel' | 'pairingTtlSec'

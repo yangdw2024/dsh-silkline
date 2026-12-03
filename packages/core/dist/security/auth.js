@@ -21,6 +21,9 @@ export function createAuthGuard(config = {}) {
   const pendingPairings = new Map() // pairingId -> { id, secretHash, otp, deviceName, requestedLevel, createdAt, expiresAt, status, issuedToken? }
   const devices = new Map() // deviceId -> { id, name, tokenHash, level, createdAt, lastSeenAt, revokedAt }
   const rateBuckets = new Map() // ip -> { count, resetAt }
+  const pairRequestBuckets = new Map() // ip -> { count, resetAt }
+  const MAX_PENDING_PAIRINGS = config.maxPendingPairings ?? 20
+  const MAX_PAIR_REQUESTS_PER_MIN = config.maxPairRequestsPerMin ?? 10
 
   loadDevices()
 
@@ -33,6 +36,9 @@ export function createAuthGuard(config = {}) {
     }
     for (const [ip, bucket] of rateBuckets) {
       if (now > bucket.resetAt) rateBuckets.delete(ip)
+    }
+    for (const [ip, bucket] of pairRequestBuckets) {
+      if (now > bucket.resetAt) pairRequestBuckets.delete(ip)
     }
   }, 15_000)
   sweepTimer.unref?.()
@@ -89,11 +95,33 @@ export function createAuthGuard(config = {}) {
    * Initiates a 60-second single-use pairing session.
    * Returns { pairingId, secret, otp, qrFragment, expiresAt }.
    */
-  function createPairingTicket({ deviceName = 'Mobile Browser', level = defaultLevel } = {}) {
+  function createPairingTicket({ deviceName = 'Mobile Browser', level = defaultLevel, ip = null } = {}) {
+    const now = Date.now()
+    for (const [existingId, existing] of pendingPairings) {
+      if (now > existing.expiresAt) pendingPairings.delete(existingId)
+    }
+    if (ip) {
+      let bucket = pairRequestBuckets.get(ip)
+      if (!bucket || now > bucket.resetAt) {
+        bucket = { count: 0, resetAt: now + 60_000 }
+        pairRequestBuckets.set(ip, bucket)
+      }
+      if (bucket.count >= MAX_PAIR_REQUESTS_PER_MIN) {
+        return { ok: false, status: 429, error: 'pair_rate_limited' }
+      }
+      bucket.count += 1
+    }
+    let activePending = 0
+    for (const ticket of pendingPairings.values()) {
+      if (ticket.status === 'pending' && now <= ticket.expiresAt) activePending += 1
+    }
+    if (activePending >= MAX_PENDING_PAIRINGS) {
+      return { ok: false, status: 429, error: 'pairing_queue_full' }
+    }
+
     const id = `pair_${crypto.randomBytes(8).toString('hex')}`
     const secret = crypto.randomBytes(24).toString('base64url')
     const otp = String(crypto.randomInt(100000, 999999))
-    const now = Date.now()
     const normalizedLevel = clampLevel(level)
 
     const record = {

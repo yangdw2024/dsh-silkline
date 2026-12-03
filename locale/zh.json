@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "丝鸢 · DSH Silkline",
-    "description": "免装 App 的移动端 PWA、桌面与手机双端并发审批/提问竞速、AES-256-GCM 端到端加密信封及 Bark / Telegram / 飞书 / 企业微信双向卡片。安装后在「设置 → 丝鸢 Silkline」即可扫码配对、批准设备与配置 IM 推送。",
+    "description": "免装 App 的移动端 PWA、桌面与手机双端并发审批/提问竞速、AES-256-GCM 端到端加密信封及 IM 推送联动（Bark 推送、Telegram/飞书双向交互卡片、企业微信单向 Markdown Webhook 推送）。安装后在「设置 -> 丝鸢 Silkline」即可扫码配对、批准设备与配置 IM 推送。",
     "detail": "docs/DETAIL.md"
   }
 }

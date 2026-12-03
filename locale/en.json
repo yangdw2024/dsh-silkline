@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "DSH Silkline",
-    "description": "Zero-install mobile PWA, concurrent desktop/mobile approval & user-question race, E2EE v2 envelope, and IM interactive cards (Bark, Telegram, Feishu, WeCom). Open Settings → DSH Silkline to generate pairing QR codes, approve devices, and configure IM channels.",
+    "description": "Zero-install mobile PWA, concurrent desktop/mobile approval & user-question race, E2EE v2 envelope, and IM notifications (Bark push, Telegram interactive cards, Feishu interactive cards, and WeCom one-way Markdown webhook). Open Settings -> DSH Silkline to generate pairing QR codes, approve devices, and configure IM channels.",
     "detail": "docs/DETAIL.md"
   }
 }
