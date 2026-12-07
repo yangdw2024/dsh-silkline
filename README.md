@@ -1,5 +1,7 @@
 # 丝鸢 · DSH Silkline (`dsh-silkline`) `v0.3.1`
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24932703.svg)](https://doi.org/10.5281/zenodo.24932703)
+
 > **让 Agent 在工作站放飞干活，把牵引丝线握在口袋里。**  
 > 面向 [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) `0.2.x` 的零客户端安装、跨公网/内网 E2EE v2 安全直连、**桌面/手机双端并发审批与提问竞速**、以及 **Bark / Telegram / 飞书双向卡片 + 企业微信单向 Markdown Webhook** 的原生 Cordis 插件 Bundle（MIT 开源协议）。
 
