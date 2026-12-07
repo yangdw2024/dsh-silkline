@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use this software in your research, please cite it as below."
+type: software
+title: "dsh-silkline"
+version: "0.3.1"
+date-released: "2026-12-07"
+license: "MIT"
+repository-code: "https://github.com/yangdw2024/dsh-silkline"
+url: "https://github.com/yangdw2024/dsh-silkline"
+authors:
+  - family-names: "Yang"
+    given-names: "dw"
+    orcid: "https://orcid.org/0009-0006-6247-4924"
+abstract: "DSH Silkline — Zero-install mobile PWA, concurrent desktop/mobile approval & user-question race, E2EE v2 & IM cards for DeepSeek Harness"
+keywords:
+  - "cordis"
+  - "deepseek-harness"
+  - "dsh-plugin"
+  - "e2ee"
+  - "mobile-pwa"
+  - "remote-approval"
