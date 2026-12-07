@@ -12,6 +12,13 @@ import { createTunnelSupervisor } from './tunnel.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DEFAULT_MOBILE_WEB_DIR = path.resolve(__dirname, '../../../mobile-web/dist')
+const PACKAGE_VERSION = (() => {
+  try {
+    return JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../../package.json'), 'utf8')).version
+  } catch {
+    return '0.3.2'
+  }
+})()
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -127,7 +134,7 @@ export async function startTransport({
     return {
       ok: true,
       service: 'dsh-silkline',
-      version: '0.3.1',
+      version: PACKAGE_VERSION,
       port: actualPort,
       host,
       publicUrl: publicEndpoint,
@@ -330,7 +337,7 @@ export async function startTransport({
         return sendJson(res, 200, {
           ok: true,
           service: 'dsh-silkline',
-          version: '0.3.1',
+          version: PACKAGE_VERSION,
           transport: config.transport ?? 'lan',
           tunnel: tunnelSupervisor?.status() ?? null,
           approvalMode: coordinator.getMode(),

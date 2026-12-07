@@ -118,13 +118,20 @@ export function createDshV02Adapter(ctx, options = {}) {
       entry.type === 'tool_call' ||
       entry.type === 'assistant/tool_call'
     ) {
-      const callId = entry.data?.callId ?? entry.data?.id
+      const payload = entry.data?.message && typeof entry.data.message === 'object' ? entry.data.message : entry.data
+      const callId =
+        payload?.toolCallId ??
+        payload?.callId ??
+        payload?.id ??
+        entry.data?.toolCallId ??
+        entry.data?.callId ??
+        entry.data?.source?.callId
       if (callId) {
         cacheToolCall(
           sessionId,
           callId,
-          entry.data?.toolName ?? entry.data?.name ?? 'unknown',
-          entry.data?.args ?? entry.data?.input ?? entry.data?.arguments ?? {},
+          payload?.toolName ?? payload?.name ?? entry.data?.toolName ?? entry.data?.name ?? 'unknown',
+          payload?.args ?? payload?.input ?? payload?.arguments ?? entry.data?.args ?? entry.data?.input ?? entry.data?.arguments ?? {},
           entry.timestamp
         )
       }
@@ -134,11 +141,12 @@ export function createDshV02Adapter(ctx, options = {}) {
     const msgContent = entry.data?.content ?? entry.data?.message?.content
     if (entry.type === 'assistant/message' && Array.isArray(msgContent)) {
       for (const part of msgContent) {
-        if ((part?.type === 'tool_use' || part?.type === 'tool-call') && part.id) {
+        const embedId = part?.toolCallId ?? part?.callId ?? part?.id
+        if ((part?.type === 'tool_use' || part?.type === 'tool-call') && embedId) {
           cacheToolCall(
             sessionId,
-            part.id,
-            part.name ?? 'tool',
+            embedId,
+            part.name ?? part.toolName ?? 'tool',
             part.input ?? part.args ?? part.arguments ?? {},
             entry.timestamp
           )
@@ -210,17 +218,44 @@ export function createDshV02Adapter(ctx, options = {}) {
           f?.sessionId ??
           payload?.agentId ??
           'default'
-        const rawType = f?.phase ?? f?.type ?? 'chunk'
-        const rawKind = f?.channel ?? f?.kind ?? (rawType === 'reasoning' ? 'thinking' : 'text')
+        const chunkObj = f?.chunk && typeof f.chunk === 'object' ? f.chunk : null
+        const chunkType = typeof chunkObj?.type === 'string' ? chunkObj.type : ''
+        const rawFrameType = f?.phase ?? f?.type ?? 'chunk'
+        const phase =
+          rawFrameType === 'chunk' && chunkType
+            ? chunkType.endsWith('-start') || chunkType === 'start'
+              ? 'start'
+              : chunkType.endsWith('-end') || chunkType === 'end'
+                ? 'end'
+                : 'chunk'
+            : rawFrameType
+        const isReasoning =
+          chunkType.startsWith('reasoning') ||
+          chunkType.startsWith('thinking') ||
+          rawFrameType === 'reasoning' ||
+          rawFrameType === 'thinking'
+        const rawKind = f?.channel ?? f?.kind ?? (isReasoning ? 'thinking' : 'text')
+        const delta =
+          typeof f?.delta === 'string'
+            ? f.delta
+            : typeof chunkObj?.text === 'string'
+              ? chunkObj.text
+              : typeof chunkObj?.delta === 'string'
+                ? chunkObj.delta
+                : typeof f?.chunk === 'string'
+                  ? f.chunk
+                  : typeof f?.text === 'string'
+                    ? f.text
+                    : ''
         emit({
           kind: 'assistant.stream',
           sessionId,
-          phase: rawType,
+          phase,
           channel: rawKind,
           turn: f?.turn ?? payload?.turn,
           step: f?.step ?? payload?.step,
-          index: f?.index ?? payload?.index ?? 0,
-          delta: f?.delta ?? f?.chunk ?? f?.text ?? '',
+          index: chunkObj?.index ?? f?.index ?? payload?.index ?? 0,
+          delta,
         })
       },
       { global: true }
@@ -241,34 +276,75 @@ export function createDshV02Adapter(ctx, options = {}) {
     )
   }
 
-  // Subscribe to sessionProjections incremental change feed when available
-  // Supports both real DSH 3-arg `(session, changes, seq)` and 1-arg `(change)` signatures.
-  const projService = getService('sessionProjections')
-  const projHandler = (arg1, arg2, arg3) => {
-    if (arg2 !== undefined) {
-      const sessionId = arg1?.id ?? arg1?.sessionId ?? 'default'
-      const units = Array.isArray(arg2) ? arg2 : Object.keys(arg2 || {})
+  function normalizeProjectionUnits(raw) {
+    if (Array.isArray(raw)) {
+      return raw.map((u) =>
+        u && typeof u === 'object' && 'val' in u && !('value' in u)
+          ? { ...u, value: u.val }
+          : u
+      )
+    }
+    if (raw && typeof raw === 'object') {
+      return Object.entries(raw).map(([key, value]) => ({ key, value }))
+    }
+    return []
+  }
+
+  function bindSessionProjections(projService) {
+    if (!projService) return null
+    // Supports real DSH 4-arg `(session, key, value, seq)`, 3-arg `(session, changes, seq)`,
+    // and 1-arg `{ session, key, val, seq }` / `{ sessionId, asOfSeq, units }` signatures.
+    const projHandler = (arg1, arg2, arg3, arg4) => {
+      if (typeof arg2 === 'string') {
+        const sessionId = arg1?.id ?? arg1?.header?.id ?? arg1?.sessionId ?? 'default'
+        emit({
+          kind: 'projection.changed',
+          sessionId,
+          asOfSeq: Number.isFinite(arg4) ? arg4 : arg1?.seq ?? 0,
+          units: [{ key: arg2, value: arg3 }],
+        })
+        return
+      }
+      if (arg2 !== undefined) {
+        const sessionId = arg1?.id ?? arg1?.header?.id ?? arg1?.sessionId ?? 'default'
+        emit({
+          kind: 'projection.changed',
+          sessionId,
+          asOfSeq: Number.isFinite(arg3) ? arg3 : arg1?.seq ?? 0,
+          units: normalizeProjectionUnits(arg2),
+        })
+        return
+      }
+      const sessionId =
+        arg1?.session?.id ?? arg1?.session?.header?.id ?? arg1?.sessionId ?? 'default'
+      const units =
+        typeof arg1?.key === 'string'
+          ? [{ key: arg1.key, value: arg1.value ?? arg1.val }]
+          : normalizeProjectionUnits(arg1?.units)
       emit({
         kind: 'projection.changed',
         sessionId,
-        asOfSeq: Number.isFinite(arg3) ? arg3 : arg1?.seq ?? 0,
+        asOfSeq: Number.isFinite(arg1?.seq) ? arg1.seq : arg1?.asOfSeq ?? 0,
         units,
       })
-      return
     }
-    const sessionId = arg1?.session?.id ?? arg1?.sessionId ?? 'default'
-    emit({
-      kind: 'projection.changed',
-      sessionId,
-      asOfSeq: arg1?.asOfSeq ?? 0,
-      units: arg1?.units ?? [],
-    })
+    if (typeof projService?.onChanged === 'function') {
+      return projService.onChanged(projHandler)
+    }
+    if (typeof projService?.onEventChanged === 'function') {
+      return projService.onEventChanged(projHandler)
+    }
+    return null
   }
-  if (typeof projService?.onChanged === 'function') {
-    const offProj = projService.onChanged(projHandler)
-    if (typeof offProj === 'function') disposers.push(offProj)
-  } else if (typeof projService?.onEventChanged === 'function') {
-    const offProj = projService.onEventChanged(projHandler)
+
+  // Subscribe to sessionProjections via reactive ctx.inject when available
+  if (typeof ctx?.inject === 'function') {
+    const offInject = ctx.inject(['sessionProjections'], (projCtx) =>
+      bindSessionProjections(projCtx?.sessionProjections ?? getService('sessionProjections'))
+    )
+    if (typeof offInject === 'function') disposers.push(offInject)
+  } else {
+    const offProj = bindSessionProjections(getService('sessionProjections'))
     if (typeof offProj === 'function') disposers.push(offProj)
   }
 

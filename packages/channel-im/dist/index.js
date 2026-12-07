@@ -597,7 +597,12 @@ export function apply(ctx, userConfig = {}) {
   syncTelegramPolling()
 
   const imController = { handleTelegramUpdate, handleFeishuCallback, testChannel }
-  ctx.silklineIm = imController
+  if (typeof ctx?.provide === 'function') {
+    ctx.provide('silklineIm', imController)
+  }
+  if (!ctx?.silklineIm) {
+    ctx.silklineIm = imController
+  }
 
   if (typeof ctx?.effect === 'function') {
     ctx.effect(() => () => {

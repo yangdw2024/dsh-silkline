@@ -569,7 +569,7 @@ window.__ModuleLoader__.load({
                   h(
                     'div',
                     { key: c.id, className: 'dshsl_checkRow' },
-                    h('span', {}, c.status === 'pass' ? '✅' : c.status === 'warn' ? '⚠️' : '❌'),
+                    h('span', { className: 'dshsl_mono' }, c.status === 'pass' ? '[OK]' : c.status === 'warn' ? '[!]' : '[ERR]'),
                     h('div', {}, h('strong', {}, c.label), h('div', { className: 'dshsl_note' }, c.detail))
                   )
                 )
@@ -925,7 +925,7 @@ window.__ModuleLoader__.load({
               h(
                 'div',
                 { className: 'dshsl_rowBetween' },
-                h('strong', { style: { fontSize: '13px' } }, '🪁 DSH Silkline'),
+                h('strong', { style: { fontSize: '13px' } }, 'DSH Silkline'),
                 h('span', { className: 'dshsl_pill' }, status?.transport || 'lan')
               ),
               h(

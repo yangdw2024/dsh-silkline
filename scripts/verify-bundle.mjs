@@ -42,4 +42,24 @@ const patchText = fs.readFileSync(path.join(rootDir, 'cordis.patch.yml'), 'utf8'
 assert.match(patchText, /id:\s*dsh-silkline/, 'cordis.patch.yml must insert dsh-silkline row')
 assert.match(patchText, /name:\s*dsh-silkline/, 'cordis.patch.yml must reference package by name')
 
-console.log('[verify-bundle] OK — dsh.bundle manifest, client exports, locales, icon, and Cordis patch layer verified.')
+const tagIdx = process.argv.indexOf('--tag')
+if (tagIdx !== -1 && process.argv[tagIdx + 1]) {
+  const tag = process.argv[tagIdx + 1].replace(/^refs\/tags\//, '')
+  assert.equal(tag, `v${pkg.version}`, `Tag ${tag} does not match package.json version v${pkg.version}`)
+}
+
+const readme = fs.readFileSync(path.join(rootDir, 'README.md'), 'utf8')
+assert.ok(readme.includes(`\`v${pkg.version}\``), `README.md missing v${pkg.version} version marker`)
+
+const cff = fs.readFileSync(path.join(rootDir, 'CITATION.cff'), 'utf8')
+assert.match(cff, new RegExp(`version:\\s*"${pkg.version.replace(/\./g, '\\.')}"`), `CITATION.cff missing version ${pkg.version}`)
+
+const changelog = fs.readFileSync(path.join(rootDir, 'CHANGELOG.md'), 'utf8')
+assert.ok(changelog.includes(`## ${pkg.version}`), `CHANGELOG.md missing heading "## ${pkg.version}"`)
+
+for (const uiFile of ['packages/core/dist/client.js', 'packages/mobile-web/dist/app.js', 'packages/mobile-web/dist/index.html']) {
+  const txt = fs.readFileSync(path.join(rootDir, uiFile), 'utf8')
+  assert.ok(!/[\u{1F300}-\u{1FAFF}\u2600-\u27BF✅❌⚠️💭🪁]/u.test(txt), `${uiFile} still contains emoji symbols`)
+}
+
+console.log(`[verify-bundle] OK — ${pkg.name}@${pkg.version} bundle, version sync, and clean UI symbols verified.`)

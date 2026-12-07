@@ -1475,3 +1475,141 @@ test('Unit 10: Cordis 4.x Array Inject, No Plain Config Export & SSRF Webhook Re
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
 })
+
+test('Unit 11: Real Cordis Provide Seam, DSH 0.2.3 Stream Chunks, 4-Arg Projections & toolCallId Correlation', async () => {
+  const provided = new Set()
+  const injectCallbacks = []
+  const listeners = new Map()
+  const effects = []
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'silkline-unit-11-'))
+
+  const target = {
+    get: (name) => target[name] ?? null,
+    provide(name, inst) {
+      provided.add(name)
+      target[name] = inst
+    },
+    inject(deps, cb) {
+      injectCallbacks.push({ deps, cb })
+      return () => {}
+    },
+    on(ev, fn) {
+      if (!listeners.has(ev)) listeners.set(ev, [])
+      listeners.get(ev).push(fn)
+      return () => {}
+    },
+    effect(setup) {
+      const cleanup = setup()
+      if (typeof cleanup === 'function') effects.push(cleanup)
+    },
+    async disposeAll() {
+      while (effects.length > 0) await effects.pop()()
+    },
+  }
+
+  // Simulate Cordis 4.x strict property protection: cannot assign ctx.<prop> without ctx.provide(<prop>)
+  const strictCtx = new Proxy(target, {
+    set(obj, prop, val) {
+      if (!provided.has(prop)) {
+        throw new TypeError(`cannot set property "${String(prop)}" without provide`)
+      }
+      obj[prop] = val
+      return true
+    },
+  })
+
+  const plugin = applySilkline(strictCtx, { host: '127.0.0.1', port: 0, stateDir: tmpDir })
+  await plugin.ready
+
+  try {
+    // 1. Loading channel-im with strict provide-enforcing ctx must succeed and register ctx.silklineIm
+    const imCtrl = applyIm(strictCtx, {})
+    assert.ok(provided.has('silklineIm'), 'channel-im must call ctx.provide("silklineIm", ...)')
+    assert.equal(strictCtx.silklineIm, imCtrl)
+
+    const emitted = []
+    const offSub = plugin.bridge.adapter.subscribe((env) => emitted.push(env))
+
+    // 2. Real DSH 0.2.3 nested frame.chunk payloads (`reasoning-delta`, `reasoning-end`, `text-delta`)
+    const streamHandlers = listeners.get('agent/assistant-stream') || []
+    assert.ok(streamHandlers.length > 0)
+    for (const fn of streamHandlers) {
+      fn({
+        agent: { session: { id: 'sess_v023' } },
+        frame: { type: 'chunk', chunk: { type: 'reasoning-delta', index: 0, text: 'Plan step 1' } },
+      })
+      fn({
+        agent: { session: { id: 'sess_v023' } },
+        frame: { type: 'chunk', chunk: { type: 'reasoning-end', index: 0 } },
+      })
+      fn({
+        agent: { session: { id: 'sess_v023' } },
+        frame: { type: 'chunk', chunk: { type: 'text-delta', index: 0, text: 'Final response' } },
+      })
+    }
+
+    const streams = emitted.filter((e) => e.kind === 'assistant.stream')
+    assert.equal(streams.length, 3)
+    assert.equal(streams[0].channel, 'thinking')
+    assert.equal(streams[0].phase, 'chunk')
+    assert.equal(streams[0].delta, 'Plan step 1')
+    assert.equal(streams[1].channel, 'thinking')
+    assert.equal(streams[1].phase, 'end')
+    assert.equal(streams[1].delta, '')
+    assert.equal(streams[2].channel, 'text')
+    assert.equal(streams[2].phase, 'chunk')
+    assert.equal(streams[2].delta, 'Final response')
+
+    // 3. Delayed ctx.inject(['sessionProjections'], ...) + 4-arg onChanged(session, key, value, seq)
+    const projEntry = injectCallbacks.find((i) => Array.isArray(i.deps) && i.deps.includes('sessionProjections'))
+    assert.ok(projEntry, 'adapter must subscribe to sessionProjections via ctx.inject')
+    let onChangedFn = null
+    projEntry.cb({
+      sessionProjections: {
+        onChanged(fn) {
+          onChangedFn = fn
+          return () => {}
+        },
+      },
+    })
+    assert.ok(typeof onChangedFn === 'function')
+    onChangedFn({ id: 'sess_v023' }, 'todos', [{ text: 'Check stream', done: true }], 42)
+    const projEv = emitted.find((e) => e.kind === 'projection.changed')
+    assert.ok(projEv)
+    assert.equal(projEv.sessionId, 'sess_v023')
+    assert.equal(projEv.asOfSeq, 42)
+    assert.deepEqual(projEv.units, [{ key: 'todos', value: [{ text: 'Check stream', done: true }] }])
+
+    // 4. tool/call event with ev.data.message.toolCallId caches call facts for approval correlation
+    const sessHandlers = listeners.get('session/event') || []
+    for (const fn of sessHandlers) {
+      fn(
+        { id: 'sess_v023' },
+        {
+          seq: 7,
+          type: 'tool/call',
+          data: {
+            message: {
+              toolCallId: 'call_dsh_tools_7',
+              name: 'bash',
+              arguments: { command: 'npm test' },
+            },
+          },
+        }
+      )
+    }
+    const status = plugin.bridge.adapter.resolveToolCallArgs('sess_v023', 'call_dsh_tools_7')
+    assert.ok(status, 'tool/call with data.message.toolCallId must be cached by adapter')
+    assert.equal(status.toolName, 'bash')
+
+    // 5. Verify mobile-web/dist/app.js extracts { key, val } todos and toolCallId for tool/result pairing
+    const appJs = fs.readFileSync(path.join(process.cwd(), 'packages/mobile-web/dist/app.js'), 'utf8')
+    assert.match(appJs, /u\.value \?\? u\.val/, 'extractTodosFromUnits must read both value and val')
+    assert.match(appJs, /payload\?\.toolCallId/, 'mobile-web timeline must match ev.data.message.toolCallId')
+
+    offSub()
+  } finally {
+    await strictCtx.disposeAll()
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})

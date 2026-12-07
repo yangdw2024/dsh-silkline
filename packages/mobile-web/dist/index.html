@@ -14,7 +14,7 @@
 <body>
   <div id="app">
     <header class="topbar">
-      <button id="drawerBtn" class="icon-btn mobile-only" aria-label="切换会话与任务">☰</button>
+      <button id="drawerBtn" class="icon-btn mobile-only" aria-label="切换会话与任务">≡</button>
       <div class="brand-wrap">
         <div class="brand-title-row">
           <span class="brand-title" id="activeSessionTitle">丝鸢 · DSH Silkline</span>
@@ -26,10 +26,10 @@
         </div>
       </div>
       <div class="topbar-actions">
-        <button id="soundBtn" class="icon-btn" title="切换审批提示音" aria-label="提示音">🔔</button>
+        <button id="soundBtn" class="icon-btn" title="切换审批提示音" aria-label="提示音">音</button>
         <button id="diffBtn" class="icon-btn hidden" title="查看工作区代码变更 (Diff)" aria-label="代码变更">±</button>
         <button id="themeBtn" class="icon-btn" title="切换主题与强调色" aria-label="外观主题">◐</button>
-        <button id="modeToggleBtn" class="mode-chip" title="切换并发/伴随/离席接管模式">⚡ 双端并发</button>
+        <button id="modeToggleBtn" class="mode-chip" title="切换并发/伴随/离席接管模式">双端并发</button>
       </div>
     </header>
     <div id="toastBanner" class="toast-banner hidden" role="status" aria-live="polite"></div>
@@ -47,7 +47,7 @@
           </div>
           <div class="drawer-header-actions">
             <button id="newSessionBtn" class="btn primary small hidden">+ 新建</button>
-            <button id="closeDrawerBtn" class="icon-btn mobile-only" aria-label="关闭侧栏">✕</button>
+            <button id="closeDrawerBtn" class="icon-btn mobile-only" aria-label="关闭侧栏">×</button>
           </div>
         </div>
 
@@ -59,7 +59,7 @@
 
         <div id="todoSection" class="todo-section hidden">
           <div class="todo-header">
-            <span>📋 当前任务清单</span>
+            <span>当前任务清单</span>
             <span id="todoProgressText" class="muted">0/0</span>
           </div>
           <div id="todoList" class="todo-list"></div>
@@ -77,7 +77,12 @@
       <div class="main-stage">
         <!-- Pairing Gate -->
         <section id="pairingView" class="card-panel hidden">
-          <div class="hero-mark">🪁</div>
+          <div class="hero-mark" aria-hidden="true">
+            <svg viewBox="0 0 36 36" width="44" height="44" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 3L31 15L18 27L5 15Z" />
+              <path d="M18 3V27M18 27C18 30.5 21 31.5 24 33" />
+            </svg>
+          </div>
           <h1>连接你的 DeepSeek Harness</h1>
           <p class="muted">扫描桌面端二维码，或发起一次性配对并在「设置 → 丝鸢 Silkline」或终端确认。</p>
           <div class="field-group">
@@ -156,14 +161,14 @@
           <div id="queueStrip" class="queue-strip hidden"></div>
           <div class="composer-strip">
             <div class="send-mode-tabs">
-              <button id="tabFollowup" class="tab-chip active" type="button" data-mode="followup">📥 排队</button>
-              <button id="tabSteer" class="tab-chip" type="button" data-mode="steer">⚡ 插话</button>
+              <button id="tabFollowup" class="tab-chip active" type="button" data-mode="followup">排队</button>
+              <button id="tabSteer" class="tab-chip" type="button" data-mode="steer">插话</button>
             </div>
             <div class="quick-capsules">
               <button class="quick-pill" type="button" data-quick="继续">继续</button>
               <button class="quick-pill" type="button" data-quick="先运行测试验证">跑测试</button>
               <button class="quick-pill" type="button" data-quick="总结当前改动和下一步">总结改动</button>
-              <button id="todoQuickPill" class="quick-pill hidden" type="button">📋 待办 0/0</button>
+              <button id="todoQuickPill" class="quick-pill hidden" type="button">待办 0/0</button>
             </div>
             <button id="cancelTurnBtn" class="btn ghost danger-text small" type="button">中止</button>
           </div>
@@ -180,7 +185,7 @@
       <div class="modal-card">
         <div class="modal-head">
           <strong>工作区变更审阅 (Read-Only Diff)</strong>
-          <button id="closeDiffBtn" class="icon-btn" type="button">✕</button>
+          <button id="closeDiffBtn" class="icon-btn" type="button">×</button>
         </div>
         <div id="diffWorkspaceMeta" class="muted modal-sub"></div>
         <div id="diffBody" class="modal-body"></div>
@@ -192,7 +197,7 @@
       <div class="modal-card compact">
         <div class="modal-head">
           <strong>模型与权限控制</strong>
-          <button id="closeModelBtn" class="icon-btn" type="button">✕</button>
+          <button id="closeModelBtn" class="icon-btn" type="button">×</button>
         </div>
         <div class="modal-body stack">
           <div class="field-group compact">
@@ -214,7 +219,7 @@
       <div class="modal-card compact">
         <div class="modal-head">
           <strong>新建会话 (L2+)</strong>
-          <button id="closeNewSessionBtn" class="icon-btn" type="button">✕</button>
+          <button id="closeNewSessionBtn" class="icon-btn" type="button">×</button>
         </div>
         <div class="modal-body stack">
           <div class="field-group compact">

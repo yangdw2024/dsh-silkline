@@ -152,7 +152,7 @@ function showToast(msg, kind = 'info', durationMs = 3200) {
 
 function syncSoundIcon() {
   if (!els.soundBtn) return
-  els.soundBtn.textContent = state.soundEnabled ? '🔔' : '🔕'
+  els.soundBtn.textContent = state.soundEnabled ? '音' : '静'
   els.soundBtn.classList.toggle('muted-off', !state.soundEnabled)
 }
 
@@ -579,7 +579,7 @@ function renderQueueStrip(items) {
   for (const item of state.queueItems) {
     const row = document.createElement('div')
     row.className = 'queue-item'
-    const tag = item.placement === 'steering' ? '⚡ 插话' : '📥 排队'
+    const tag = item.placement === 'steering' ? '[插话]' : '[排队]'
     const text = (item.content || []).map((c) => c?.text || '').join(' ').trim() || '(空消息)'
     const span = document.createElement('span')
     span.className = 'queue-item-text'
@@ -590,7 +590,7 @@ function renderQueueStrip(items) {
       const steerBtn = document.createElement('button')
       steerBtn.type = 'button'
       steerBtn.className = 'quick-pill'
-      steerBtn.textContent = '⚡ 插话'
+      steerBtn.textContent = '插话'
       steerBtn.onclick = () => void mutateQueueItem(item.id, { kind: 'steer' })
       row.appendChild(steerBtn)
     }
@@ -887,7 +887,8 @@ function extractTodosFromUnits(units) {
   if (!Array.isArray(units)) return null
   for (const u of units) {
     if (u?.key === 'todos' || u?.id === 'todos') {
-      if (Array.isArray(u.value)) return u.value
+      const list = u.value ?? u.val
+      if (Array.isArray(list)) return list
     }
   }
   return null
@@ -896,12 +897,16 @@ function extractTodosFromUnits(units) {
 function handleAssistantStreamFrame(data) {
   const isThinking = data.channel === 'thinking' || data.channel === 'reasoning' || data.phase === 'thinking'
   if (isThinking) {
+    if (data.phase === 'end') {
+      collapseLiveThinking()
+      return
+    }
     if (!state.liveThinking) {
       const details = document.createElement('details')
       details.className = 'thinking-fold'
       details.open = true
       const sum = document.createElement('summary')
-      sum.textContent = '💭 深度思考中...'
+      sum.textContent = '深度思考中...'
       const pre = document.createElement('pre')
       details.append(sum, pre)
       els.timelineView.appendChild(details)
@@ -933,7 +938,7 @@ function handleAssistantStreamFrame(data) {
 
 function collapseLiveThinking() {
   if (!state.liveThinking) return
-  state.liveThinking.sum.textContent = '💭 思考过程（已收起）'
+  state.liveThinking.sum.textContent = '思考过程（已收起）'
   state.liveThinking.details.open = false
   state.liveThinking = null
 }
@@ -975,13 +980,28 @@ function appendTimelineEvent(ev) {
 
   if (ev.type === 'tool/call' || ev.type === 'tool_call' || ev.type === 'assistant/tool_call') {
     const payload = ev.data?.message && typeof ev.data.message === 'object' ? ev.data.message : ev.data
-    const callId = payload?.callId ?? payload?.id ?? ev.data?.callId ?? `seq_${ev.seq}`
+    const callId =
+      payload?.toolCallId ??
+      payload?.callId ??
+      payload?.id ??
+      ev.data?.toolCallId ??
+      ev.data?.callId ??
+      ev.data?.source?.callId ??
+      payload?.source?.callId ??
+      `seq_${ev.seq}`
     const toolName = payload?.toolName ?? payload?.name ?? 'tool'
     const argsObj = payload?.args ?? payload?.input ?? payload?.arguments ?? payload
     renderToolCallRow(callId, toolName, argsObj, ev.seq)
   } else if (ev.type === 'tool/result' || ev.type === 'tool_result' || ev.type === 'assistant/tool_result') {
     const payload = ev.data?.message && typeof ev.data.message === 'object' ? ev.data.message : ev.data
-    const callId = payload?.callId ?? payload?.id ?? ev.data?.callId
+    const callId =
+      payload?.toolCallId ??
+      payload?.callId ??
+      payload?.id ??
+      ev.data?.toolCallId ??
+      ev.data?.callId ??
+      ev.data?.source?.callId ??
+      payload?.source?.callId
     const isErr = Boolean(payload?.isError || payload?.error || ev.data?.isError || ev.data?.error)
     const resultText = formatToolResult(payload?.result ?? payload?.output ?? payload?.content ?? payload)
     attachToolResult(callId, resultText, isErr)
@@ -1010,10 +1030,11 @@ function appendTimelineEvent(ev) {
     // Handle embedded tool_use / tool_result blocks
     const blocks = Array.isArray(payload?.content) ? payload.content : []
     for (const blk of blocks) {
-      if ((blk?.type === 'tool_use' || blk?.type === 'tool-call') && blk.id) {
-        renderToolCallRow(blk.id, blk.name || 'tool', blk.input ?? blk.args ?? {}, ev.seq)
-      } else if ((blk?.type === 'tool_result' || blk?.type === 'tool-result') && blk.tool_use_id) {
-        attachToolResult(blk.tool_use_id, formatToolResult(blk.content), Boolean(blk.is_error))
+      const blkCallId = blk?.toolCallId ?? blk?.callId ?? blk?.id
+      if ((blk?.type === 'tool_use' || blk?.type === 'tool-call') && blkCallId) {
+        renderToolCallRow(blkCallId, blk.name || blk.toolName || 'tool', blk.input ?? blk.args ?? {}, ev.seq)
+      } else if ((blk?.type === 'tool_result' || blk?.type === 'tool-result') && (blk.tool_use_id || blk.toolCallId || blk.callId)) {
+        attachToolResult(blk.tool_use_id || blk.toolCallId || blk.callId, formatToolResult(blk.content), Boolean(blk.is_error || blk.isError))
       }
     }
   }
@@ -1028,7 +1049,7 @@ function renderToolCallRow(callId, toolName, argsObj, seq) {
 
   const summary = document.createElement('summary')
   const statusSpan = document.createElement('span')
-  statusSpan.textContent = '⏳'
+  statusSpan.textContent = '[...]'
   const mainSpan = document.createElement('span')
   mainSpan.className = 'tool-summary-main'
   const shortArg = summarizeToolSnippet(argsObj)
@@ -1055,7 +1076,7 @@ function renderToolCallRow(callId, toolName, argsObj, seq) {
 function attachToolResult(callId, text, isErr) {
   const node = callId ? state.toolNodesByCallId.get(callId) : null
   if (!node) return
-  node.statusSpan.textContent = isErr ? '❌' : '✅'
+  node.statusSpan.textContent = isErr ? '[ERR]' : '[OK]'
   if (!node.resultPre) {
     const resLabel = document.createElement('div')
     resLabel.className = 'tool-fold-label'
@@ -1111,11 +1132,11 @@ function scrollTimelineIfSticky() {
 function renderModeChip() {
   const mode = state.approvalMode
   const labelMap = {
-    concurrent: '⚡ 双端并发',
-    companion: '👀 伴随提醒',
-    takeover: '🔒 离席接管',
+    concurrent: '双端并发',
+    companion: '伴随提醒',
+    takeover: '离席接管',
   }
-  els.modeToggleBtn.textContent = labelMap[mode] || '⚡ 双端并发'
+  els.modeToggleBtn.textContent = labelMap[mode] || '双端并发'
   els.modeToggleBtn.classList.toggle('takeover', mode === 'takeover')
 }
 
@@ -1171,7 +1192,7 @@ function renderTodos(todos) {
   }
   const doneCount = state.todos.filter((t) => t.done || t.status === 'completed').length
   els.todoProgressText.textContent = `${doneCount}/${state.todos.length}`
-  els.todoQuickPill.textContent = `📋 待办 ${doneCount}/${state.todos.length}`
+  els.todoQuickPill.textContent = `待办 ${doneCount}/${state.todos.length}`
   els.todoSection.classList.remove('hidden')
   els.todoQuickPill.classList.remove('hidden')
 
@@ -1180,7 +1201,7 @@ function renderTodos(todos) {
     const isDone = Boolean(t.done || t.status === 'completed')
     const row = document.createElement('div')
     row.className = `todo-row ${isDone ? 'done' : ''}`
-    row.textContent = `${isDone ? '☑' : '☐'} ${t.text || t.content || ''}`
+    row.textContent = `${isDone ? '[x]' : '[ ]'} ${t.text || t.content || ''}`
     els.todoList.appendChild(row)
   }
 }
@@ -1208,7 +1229,7 @@ function renderApprovalCard(forceRebuild = false) {
   state.renderedApprovalId = item.id
   els.approvalSheet.dataset.id = item.id
   els.approvalSheet.classList.toggle('high-risk', Boolean(item.factHighlight))
-  els.approvalFactBadge.textContent = item.fact ? (item.factHighlight ? `⚠️ 高危 · ${item.fact}` : item.fact) : 'L3 远程审批'
+  els.approvalFactBadge.textContent = item.fact ? (item.factHighlight ? `高危 · ${item.fact}` : item.fact) : 'L3 远程审批'
   els.approvalToolName.textContent = `工具调用: ${item.toolName}`
   els.approvalArgsBox.textContent = item.command || item.argsSummary
   els.approvalReason.textContent = item.reason
@@ -1242,7 +1263,7 @@ function renderQuestionCard(forceRebuild = false) {
   els.questionSheet.dataset.id = item.id
   const qs = item.questions || []
   const isPlan = qs.some((q) => q.intent?.kind === 'plan-review')
-  els.questionBadge.textContent = isPlan ? '📋 计划待审' : '❓ Agent 提问'
+  els.questionBadge.textContent = isPlan ? '计划待审' : 'Agent 提问'
   els.questionCountLabel.textContent = `${qs.length} 题`
 
   if (keys.length > 1) {
