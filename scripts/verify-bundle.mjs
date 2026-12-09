@@ -62,4 +62,10 @@ for (const uiFile of ['packages/core/dist/client.js', 'packages/mobile-web/dist/
   assert.ok(!/[\u{1F300}-\u{1FAFF}\u2600-\u27BF✅❌⚠️💭🪁]/u.test(txt), `${uiFile} still contains emoji symbols`)
 }
 
+
+for (const subPkgRel of ['packages/core/package.json', 'packages/channel-im/package.json', 'packages/mobile-web/package.json']) {
+  const subPkg = JSON.parse(fs.readFileSync(path.join(rootDir, subPkgRel), 'utf8'))
+  assert.equal(subPkg.version, pkg.version, `${subPkgRel} version ${subPkg.version} must match root ${pkg.version}`)
+}
+
 console.log(`[verify-bundle] OK — ${pkg.name}@${pkg.version} bundle, version sync, and clean UI symbols verified.`)

@@ -1613,3 +1613,85 @@ test('Unit 11: Real Cordis Provide Seam, DSH 0.2.3 Stream Chunks, 4-Arg Projecti
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
 })
+
+test('v0.3.3 security regressions: malformed Host/URI 400, DNS rebinding 403, oversized body 413, Chinese path', async () => {
+  const http = await import('node:http')
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'silkline-测试 数据 (QA)-'))
+  const kernel = createMockDshKernel()
+  try {
+    const plugin = applySilkline(kernel.ctx, {
+      host: '127.0.0.1',
+      port: 0,
+      stateDir: tmpDir,
+      autoConfirmPairing: true,
+    })
+    await plugin.ready
+    const port = plugin.bridge.getPort()
+
+    const badHostStatus = await new Promise((resolve, reject) => {
+      const sock = http.default.request({
+        host: '127.0.0.1',
+        port,
+        path: '/api/v1/health',
+        method: 'GET',
+        setHost: false,
+        headers: { Host: '[' },
+      }, (res) => {
+        res.resume()
+        res.on('end', () => resolve(res.statusCode))
+      })
+      sock.on('error', reject)
+      sock.end()
+    })
+    assert.equal(badHostStatus, 400)
+
+    const badJsonRes = await fetch(`http://127.0.0.1:${port}/api/v1/pair/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{not-valid-json',
+    })
+    assert.equal(badJsonRes.status, 400)
+    const badJsonBody = await badJsonRes.json()
+    assert.equal(badJsonBody.error, 'invalid_json')
+
+    const bigRes = await fetch(`http://127.0.0.1:${port}/api/v1/pair/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceName: 'x'.repeat(270 * 1024) }),
+    })
+    assert.equal(bigRes.status, 413)
+
+    const rebindRes = await hostReq(kernel, '/status', {
+      method: 'GET',
+      headers: { host: 'evil.rebind:3000' },
+    })
+    assert.equal(rebindRes.status, 403)
+    assert.equal(rebindRes.data.error, 'host_local_only')
+
+    const pairReq = await fetch(`http://127.0.0.1:${port}/api/v1/pair/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceName: 'QA 手机', level: 3 }),
+    })
+    assert.equal(pairReq.status, 201)
+    const ticket = await pairReq.json()
+    const redeemRes = await fetch(`http://127.0.0.1:${port}/api/v1/pair/redeem`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pairingId: ticket.pairingId, secret: ticket.secret }),
+    })
+    assert.equal(redeemRes.status, 200)
+    const redeemed = await redeemRes.json()
+    assert.ok(redeemed.token.startsWith('silk_'))
+    const storedRaw = fs.readFileSync(path.join(tmpDir, 'devices.json'), 'utf8')
+    assert.ok(!storedRaw.includes(redeemed.token))
+
+    const badUriRes = await fetch(`http://127.0.0.1:${port}/api/v1/sessions/%E0%A4%A/state`, {
+      headers: { Authorization: `Bearer ${redeemed.token}` },
+    })
+    assert.equal(badUriRes.status, 400)
+  } finally {
+    await kernel.ctx.disposeAll()
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})

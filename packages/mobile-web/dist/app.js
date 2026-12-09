@@ -466,7 +466,11 @@ async function checkHashPairing() {
   const hash = window.location.hash || ''
   const sessionMatch = hash.match(/session=([^&]+)/)
   if (sessionMatch) {
-    state.activeSessionId = decodeURIComponent(sessionMatch[1])
+    try {
+      state.activeSessionId = decodeURIComponent(sessionMatch[1])
+    } catch {
+      // Ignore malformed percent-encoding in URL hash
+    }
   }
   const parsed = parsePairTicketFromText(hash)
   if (!parsed) return false

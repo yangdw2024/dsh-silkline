@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.3
+
+- **HTTP & Host Control Plane Security Hardening (`@dsh-silkline/core`, `@dsh-silkline/mobile-web`)**:
+  - Guarded URL & `Host` parsing inside `requestListener` and `/api/silkline/host` so malformed `Host` headers (`Host: [`) return `400 JSON` instead of unhandled promise rejections.
+  - Enforced strict loopback `Host` and socket validation on `/api/silkline/host/*` to block DNS rebinding (`403 host_local_only`).
+  - Classified invalid JSON (`400`), malformed percent-encoded URIs (`400`), webhook URL errors (`400`), and oversized bodies (`413`), while redacting unexpected `500` errors.
+  - Guarded `decodeURIComponent` in Mobile PWA hash parsing and synchronized workspace package versions (`0.3.3`).
+
 ## 0.3.2
 
 - **Cordis 4.2 & DSH 0.2.3 Runtime Compatibility (`channel-im`, `core/adapters/dsh-v02`)**:

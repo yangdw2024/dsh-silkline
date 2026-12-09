@@ -1,6 +1,6 @@
 {
   "name": "dsh-silkline",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "DSH Silkline (丝鸢) — Zero-install mobile PWA, concurrent desktop/mobile approval & user-question race, E2EE v2 & IM notifications (Bark, Telegram, Feishu interactive cards, WeCom one-way Markdown webhook) for DeepSeek Harness",
   "author": "yangdw2024",
   "license": "MIT",

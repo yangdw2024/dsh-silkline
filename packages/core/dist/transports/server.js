@@ -16,7 +16,7 @@ const PACKAGE_VERSION = (() => {
   try {
     return JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../../package.json'), 'utf8')).version
   } catch {
-    return '0.3.2'
+    return '0.3.3'
   }
 })()
 
@@ -327,11 +327,20 @@ export async function startTransport({
       return
     }
 
-    const parsedUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`)
-    const pathname = parsedUrl.pathname
     const clientIp = req.socket?.remoteAddress || 'unknown'
 
     try {
+      let parsedUrl
+      try {
+        const rawHost = String(req.headers.host || 'localhost').trim()
+        if (!rawHost || /[\s/\\@]/.test(rawHost)) {
+          return sendJson(res, 400, { error: 'invalid_host' })
+        }
+        parsedUrl = new URL(req.url || '/', `http://${rawHost}`)
+      } catch {
+        return sendJson(res, 400, { error: 'invalid_url' })
+      }
+      const pathname = parsedUrl.pathname
       // 1. Public Health Endpoint
       if (req.method === 'GET' && pathname === '/api/v1/health') {
         return sendJson(res, 200, {
@@ -777,7 +786,8 @@ export async function startTransport({
       // 6. Static Mobile PWA Assets
       serveStaticFile(mobileWebDir, pathname, res)
     } catch (err) {
-      sendJson(res, 500, { error: err?.message || 'internal_error' })
+      const classified = classifyHttpError(err)
+      sendJson(res, classified.status, { error: classified.error }, classified.status === 413 ? { Connection: 'close' } : {})
     }
   }
 
@@ -833,12 +843,18 @@ export async function startTransport({
           if (isForwardedRelayRequest(req) || !isTrustedLocalOrigin(req)) {
             return sendJson(res, 403, { error: 'host_local_only' })
           }
-          const u = new URL(req.url || '/', 'http://localhost')
-          const subpath = u.pathname.slice('/api/silkline/host'.length) || '/status'
           try {
+            let u
+            try {
+              u = new URL(req.url || '/', 'http://localhost')
+            } catch {
+              return sendJson(res, 400, { error: 'invalid_url' })
+            }
+            const subpath = u.pathname.slice('/api/silkline/host'.length) || '/status'
             await handleHostControlRequest(req, res, subpath)
           } catch (err) {
-            sendJson(res, 500, { error: err?.message || 'internal_error' })
+            const classified = classifyHttpError(err)
+            sendJson(res, classified.status, { error: classified.error }, classified.status === 413 ? { Connection: 'close' } : {})
           }
         },
       })
@@ -931,15 +947,30 @@ function isForwardedRelayRequest(req) {
   return false
 }
 
+function isLoopbackHostName(hostname = '') {
+  const clean = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '')
+  return clean === '127.0.0.1' || clean === 'localhost' || clean === '::1'
+}
+
 function isTrustedLocalOrigin(req) {
+  const remoteAddr = req?.socket?.remoteAddress
+  if (remoteAddr && !isLoopbackAddress(remoteAddr)) return false
   const headers = req?.headers || {}
   const fetchSite = String(headers['sec-fetch-site'] || '').toLowerCase()
   if (fetchSite === 'cross-site') return false
+  if (headers.host !== undefined) {
+    try {
+      const hu = new URL(`http://${String(headers.host).trim()}`)
+      if (!isLoopbackHostName(hu.hostname)) return false
+    } catch {
+      return false
+    }
+  }
   const origin = headers.origin
   if (!origin) return true
   try {
     const u = new URL(origin)
-    return u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '::1' || u.hostname === '[::1]'
+    return isLoopbackHostName(u.hostname)
   } catch {
     return false
   }
@@ -977,7 +1008,29 @@ function setSecurityHeaders(res) {
   )
 }
 
+function classifyHttpError(err) {
+  if (err instanceof URIError) {
+    return { status: 400, error: 'invalid_uri' }
+  }
+  const msg = String(err?.message || '')
+  if (msg === 'payload_too_large') {
+    return { status: 413, error: 'payload_too_large' }
+  }
+  if (msg === 'invalid_json') {
+    return { status: 400, error: 'invalid_json' }
+  }
+  if (/^(Invalid .+ URL|.+ URL must use https:|.+ URL cannot target loopback)/i.test(msg)) {
+    return { status: 400, error: msg }
+  }
+  return { status: 500, error: 'internal_error' }
+}
+
 function sendJson(res, status, data, extraHeaders = {}) {
+  if (res.writableEnded || res.destroyed) return
+  if (res.headersSent) {
+    try { res.end() } catch {}
+    return
+  }
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
@@ -989,15 +1042,23 @@ function sendJson(res, status, data, extraHeaders = {}) {
 function readRawBody(req) {
   return new Promise((resolve, reject) => {
     let raw = ''
+    let bytes = 0
+    let tooLarge = false
     req.on('data', (chunk) => {
-      raw += chunk
-      if (raw.length > 256 * 1024) {
-        req.destroy()
-        reject(new Error('payload_too_large'))
+      if (tooLarge) return
+      bytes += Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(String(chunk))
+      if (bytes > 256 * 1024) {
+        tooLarge = true
+        if (bytes > 4 * 1024 * 1024) {
+          req.destroy()
+          reject(new Error('payload_too_large'))
+        }
+        return
       }
+      raw += chunk
     })
-    req.on('end', () => resolve(raw))
-    req.on('error', reject)
+    req.on('end', () => { if (tooLarge) reject(new Error('payload_too_large')); else resolve(raw) })
+    req.on('error', (err) => { if (!tooLarge) reject(err) })
   })
 }
 
