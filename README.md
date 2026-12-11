@@ -1,6 +1,7 @@
 # 丝鸢 · DSH Silkline (`dsh-silkline`) `v0.3.3`
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24932703.svg)](https://doi.org/10.5281/zenodo.24932703)
+[![Release](https://img.shields.io/github/v/release/yangdw2024/dsh-silkline?style=flat-square&color=2563eb&label=Release)](https://github.com/yangdw2024/dsh-silkline/releases) [![CI](https://img.shields.io/github/actions/workflow/status/yangdw2024/dsh-silkline/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI)](https://github.com/yangdw2024/dsh-silkline/actions/workflows/ci.yml) [![Website](https://img.shields.io/badge/Website-Live_Portal-2563eb?style=flat-square&logo=githubpages&logoColor=white)](https://yangdw2024.github.io/dsh-silkline/) [![License](https://img.shields.io/github/license/yangdw2024/dsh-silkline?style=flat-square)](LICENSE) [![Platform](https://img.shields.io/badge/platform-Windows_%7C_macOS_%7C_Linux-475569?style=flat-square)](https://yangdw2024.github.io/dsh-silkline/)
 
 > **让 Agent 在工作站放飞干活，把牵引丝线握在口袋里。**  
 > 面向 [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) `0.2.x` 的零客户端安装、跨公网/内网 E2EE v2 安全直连、**桌面/手机双端并发审批与提问竞速**、以及 **Bark / Telegram / 飞书双向卡片 + 企业微信单向 Markdown Webhook** 的原生 Cordis 插件 Bundle（MIT 开源协议）。
@@ -69,3 +70,10 @@ npm run verify
 ## License
 
 [MIT](LICENSE)
+
+---
+
+## Governance & Resources
+
+- **Interactive Website**: [https://yangdw2024.github.io/dsh-silkline/](https://yangdw2024.github.io/dsh-silkline/)
+- **Trust & Policies**: [Security Policy](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Changelog](CHANGELOG.md)
